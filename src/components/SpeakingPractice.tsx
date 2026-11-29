@@ -59,6 +59,14 @@ export const SpeakingPractice: React.FC<SpeakingPracticeProps> = ({ words, initi
   }, [initialWordId, words]);
 
   const currentWord = words[selectedWordIndex] || words[0];
+  const hasExampleSentence = Boolean(currentWord?.enExample && currentWord.enExample.trim().length > 0);
+  const speechTargetText = hasExampleSentence
+    ? currentWord.enExample.trim()
+    : (currentWord?.word || '');
+  const speechTargetTranslation =
+    hasExampleSentence && currentWord?.trExample && currentWord.trExample.trim().length > 0
+      ? currentWord.trExample.trim()
+      : (currentWord?.trMeaning || '');
 
   const handleNextWord = () => {
     setSelectedWordIndex((prev) => (prev + 1) % words.length);
@@ -109,7 +117,7 @@ export const SpeakingPractice: React.FC<SpeakingPracticeProps> = ({ words, initi
       recognition.onresult = (event: any) => {
         const transcript = event.results[0][0].transcript;
         setRecordedTranscript(transcript);
-        const evalResult = evaluateSpeechAccuracy(currentWord.enExample, transcript);
+        const evalResult = evaluateSpeechAccuracy(speechTargetText, transcript);
         setEvaluationResult(evalResult);
         setIsRecording(false);
 
@@ -214,26 +222,28 @@ export const SpeakingPractice: React.FC<SpeakingPracticeProps> = ({ words, initi
           </button>
         </div>
 
-        {/* Target Sentence Box */}
+        {/* Target Sentence or Word Box */}
         <div className="bg-[#f8fafc] dark:bg-[#0f172a] rounded-2xl p-4 sm:p-5 border border-[#e2e8f0] dark:border-[#334155] space-y-3">
           <div className="space-y-1">
             <span className="text-[11px] font-bold uppercase tracking-wider text-[#16a34a] dark:text-[#34d399] block">
-              Seslendirilecek İngilizce Cümle:
+              {hasExampleSentence ? 'Seslendirilecek İngilizce Cümle:' : 'Seslendirilecek İngilizce Kelime:'}
             </span>
             <p className="text-base sm:text-lg font-semibold text-[#0f172a] dark:text-[#f8fafc] leading-relaxed">
-              &quot;{currentWord.enExample}&quot;
+              &quot;{speechTargetText}&quot;
             </p>
             {/* Turkish translation: NO AUDIO BUTTON */}
-            <p className="text-xs text-[#475569] dark:text-[#94a3b8] italic">
-              &quot;{currentWord.trExample}&quot;
-            </p>
+            {speechTargetTranslation && (
+              <p className="text-xs text-[#475569] dark:text-[#94a3b8] italic">
+                &quot;{speechTargetTranslation}&quot;
+              </p>
+            )}
           </div>
 
           {/* Audio Pacing Controls (ENGLISH ONLY) */}
           <div className="pt-2 flex flex-wrap items-center gap-2 border-t border-[#e2e8f0] dark:border-[#334155]">
             <button
               type="button"
-              onClick={() => handleListenSample(currentWord.enExample)}
+              onClick={() => handleListenSample(speechTargetText)}
               className={`px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#ffffff] dark:bg-[#1e293b] border border-[#e2e8f0] dark:border-[#334155] text-[#0f172a] dark:text-[#f8fafc] hover:border-[#10b981] flex items-center gap-1.5 transition-colors cursor-pointer ${
                 isListeningAudio ? 'animate-pulse text-[#16a34a]' : ''
               }`}

@@ -187,7 +187,7 @@ export default function App() {
 
         return mergedWords.map((w: WordEntry) => ({
           ...w,
-          isFavorite: favSet.has(w.id) || w.isFavorite,
+          isFavorite: savedFavs !== null ? favSet.has(w.id) : Boolean(w.isFavorite),
           status: statusMap[w.id] || w.status || 'calisiliyor',
         }));
       } catch (e) {
@@ -208,13 +208,70 @@ export default function App() {
   const [isExportingExcel, setIsExportingExcel] = useState(false);
   const [practiceWordId, setPracticeWordId] = useState<string | undefined>(undefined);
 
-  // Sync favorites to localStorage with O(1) set operations
+  // Sync favorites to localStorage with O(1) set operations & full offline/online dictionary persistence
   const handleToggleFavorite = (id: string, fallbackEntry?: WordEntry) => {
     setWords((prev) => {
-      const exists = prev.some((w) => w.id === id);
+      const normalizedFallbackWord = fallbackEntry?.word?.trim().toLowerCase() || '';
+      const isFallbackExternal = Boolean(
+        fallbackEntry?.isOfflineDict ||
+        fallbackEntry?.isOnlineDict ||
+        id.startsWith('offline_') ||
+        id.startsWith('online_')
+      );
+
+      // Locate existing entry by exact id, or for external offline/online entries also by word match
+      const existingIndex = prev.findIndex((w) => {
+        if (w.id === id) return true;
+        if (
+          isFallbackExternal &&
+          normalizedFallbackWord &&
+          (w.isOfflineDict || w.isOnlineDict || w.id.startsWith('offline_') || w.id.startsWith('online_')) &&
+          w.word.trim().toLowerCase() === normalizedFallbackWord
+        ) {
+          return true;
+        }
+        return false;
+      });
+
+      const persistExternalCustomWords = (
+        entry: WordEntry,
+        shouldKeep: boolean
+      ) => {
+        try {
+          const savedCustom = localStorage.getItem(STORAGE_KEY_CUSTOM_WORDS);
+          const customList: WordEntry[] = savedCustom ? JSON.parse(savedCustom) : [];
+          const entryWordLower = entry.word.trim().toLowerCase();
+          const filtered = customList.filter(
+            (c) =>
+              c.id !== entry.id &&
+              !(
+                (c.isOfflineDict || c.isOnlineDict || c.id.startsWith('offline_') || c.id.startsWith('online_')) &&
+                c.word.trim().toLowerCase() === entryWordLower
+              )
+          );
+          const nextCustom = shouldKeep ? deduplicateWordEntries([entry, ...filtered]) : filtered;
+          localStorage.setItem(STORAGE_KEY_CUSTOM_WORDS, JSON.stringify(nextCustom));
+        } catch {
+          // ignore storage quota errors
+        }
+      };
+
       let updated: WordEntry[];
-      if (exists) {
-        updated = prev.map((w) => (w.id === id ? { ...w, isFavorite: !w.isFavorite } : w));
+      if (existingIndex !== -1) {
+        const existing = prev[existingIndex];
+        const nextIsFavorite = !existing.isFavorite;
+        const updatedEntry: WordEntry = { ...existing, isFavorite: nextIsFavorite };
+        updated = prev.map((w, idx) => (idx === existingIndex ? updatedEntry : w));
+
+        const isExternalEntry = Boolean(
+          existing.isOfflineDict ||
+          existing.isOnlineDict ||
+          existing.id.startsWith('offline_') ||
+          existing.id.startsWith('online_')
+        );
+        if (isExternalEntry) {
+          persistExternalCustomWords(updatedEntry, nextIsFavorite);
+        }
       } else {
         const cleanWord = id.replace(/^(ess|gen|offline|online|elem)_/, '').replace(/_/g, ' ');
         const rawKey = id.replace(/^(ess|gen|offline|online|elem)_/, '');
@@ -229,18 +286,42 @@ export default function App() {
           findExactInGeneralDictionary(cleanWord) ||
           findExactInGeneralDictionary(rawKey);
         if (resolvedWord) {
-          const entryToAdd: WordEntry = { ...resolvedWord, id: resolvedWord.id || id, isFavorite: true };
+          const wordClean = (resolvedWord.word || cleanWord || '').trim();
+          const wordLower = wordClean.toLowerCase();
+          const isOffline = Boolean(resolvedWord.isOfflineDict || id.startsWith('offline_'));
+          const isOnline = Boolean(resolvedWord.isOnlineDict || id.startsWith('online_'));
+          const stableId =
+            (isOffline
+              ? resolvedWord.id || `offline_${wordLower}`
+              : isOnline
+                ? resolvedWord.id || `online_${wordLower}`
+                : resolvedWord.id || id) || `offline_${wordLower}`;
+          const trText = (resolvedWord.trMeaning || resolvedWord.meaning || '').trim();
+          const enEx = (resolvedWord.enExample || resolvedWord.exampleEn || '').trim();
+          const trEx = (resolvedWord.trExample || resolvedWord.exampleTr || '').trim();
+
+          const entryToAdd: WordEntry = {
+            ...resolvedWord,
+            id: stableId,
+            word: wordClean,
+            trMeaning: trText,
+            meaning: trText,
+            partOfSpeech: resolvedWord.partOfSpeech || 'noun',
+            type: resolvedWord.type || 'noun',
+            cefrLevel: resolvedWord.cefrLevel || 'Genel',
+            level: resolvedWord.level || resolvedWord.cefrLevel || 'Genel',
+            enExample: enEx,
+            exampleEn: enEx,
+            trExample: trEx,
+            exampleTr: trEx,
+            isOfflineDict: isOffline,
+            isOnlineDict: isOnline,
+            isFavorite: true,
+            status: resolvedWord.status || 'calisiliyor',
+          };
+
           updated = deduplicateWordEntries([entryToAdd, ...prev]);
-          if (fallbackEntry) {
-            try {
-              const savedCustom = localStorage.getItem(STORAGE_KEY_CUSTOM_WORDS);
-              const customList: WordEntry[] = savedCustom ? JSON.parse(savedCustom) : [];
-              const updatedCustom = deduplicateWordEntries([entryToAdd, ...customList]);
-              localStorage.setItem(STORAGE_KEY_CUSTOM_WORDS, JSON.stringify(updatedCustom));
-            } catch {
-              // ignore
-            }
-          }
+          persistExternalCustomWords(entryToAdd, true);
         } else {
           updated = prev;
         }
@@ -479,7 +560,13 @@ export default function App() {
 
         {activeTab === 'exercises' && (
           <ExercisesView
-            words={words.filter((w) => !w.isOfflineDict && !w.id.startsWith('offline_'))}
+            words={words.filter(
+              (w) =>
+                !w.isOfflineDict &&
+                !w.id.startsWith('offline_') &&
+                !w.isOnlineDict &&
+                !w.id.startsWith('online_')
+            )}
             onToggleFavorite={handleToggleFavorite}
             onAddWordsToFavorites={handleAddWordsToFavorites}
           />
@@ -497,7 +584,15 @@ export default function App() {
       <AboutModal
         isOpen={isAboutOpen}
         onClose={() => setIsAboutOpen(false)}
-        prepCardCount={words.filter((w) => !w.isOfflineDict && !w.id.startsWith('offline_')).length}
+        prepCardCount={
+          words.filter(
+            (w) =>
+              !w.isOfflineDict &&
+              !w.id.startsWith('offline_') &&
+              !w.isOnlineDict &&
+              !w.id.startsWith('online_')
+          ).length
+        }
       />
 
       {/* Buy Me a Coffee Modal */}

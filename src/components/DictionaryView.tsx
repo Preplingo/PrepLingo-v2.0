@@ -88,7 +88,7 @@ const getSearchMatchPriority = (
 
 interface DictionaryViewProps {
   words: WordEntry[];
-  onToggleFavorite: (id: string) => void;
+  onToggleFavorite: (id: string, fallbackEntry?: WordEntry) => void;
   onUpdateStatus?: (id: string, status: WordStatus) => void;
   onPracticeWord?: (word: WordEntry) => void;
 }
@@ -124,9 +124,16 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
     });
   }, []);
 
-  // Live Prep Card words (excluding any bookmarked offline entries) & fast lowercase Set for ZERO collision
+  // Live Prep Card words (excluding any bookmarked offline/online entries) & fast lowercase Set for ZERO collision
   const prepCardWords = useMemo(
-    () => words.filter((w) => !w.isOfflineDict && !w.id.startsWith('offline_')),
+    () =>
+      words.filter(
+        (w) =>
+          !w.isOfflineDict &&
+          !w.id.startsWith('offline_') &&
+          !w.isOnlineDict &&
+          !w.id.startsWith('online_')
+      ),
     [words]
   );
 
@@ -171,6 +178,8 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
   const inputRef = useRef<HTMLInputElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const searchBoxContainerRef = useRef<HTMLDivElement>(null);
+  // Tracks whether the next tap/click on the search bar should auto-clear the previous completed word
+  const shouldClearOnNextTapRef = useRef<boolean>(false);
 
   // Track live browser online/offline state
   useEffect(() => {
@@ -327,6 +336,9 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
     setShowSuggestions(false);
     setIsInputFocused(false);
     setActiveSuggestionIndex(-1);
+    if (searchQuery.trim().length > 0) {
+      shouldClearOnNextTapRef.current = true;
+    }
     inputRef.current?.blur();
     ensureOfflineDictionaryLoaded();
 
@@ -380,6 +392,7 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
     setShowSuggestions(false);
     setIsInputFocused(false);
     setActiveSuggestionIndex(-1);
+    shouldClearOnNextTapRef.current = true;
 
     // Dismiss virtual keyboard on mobile so screen isn't obstructed
     inputRef.current?.blur();
@@ -477,14 +490,26 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
       (item) => matchesPartOfSpeechFilter(item, posFilter)
     );
 
-    // Hydrate favorite state if the user bookmarked an offline entry
-    const favoriteIdMap = new Map<string, boolean>();
-    for (const w of words) {
-      if (w.isFavorite) favoriteIdMap.set(w.id, true);
+    // Hydrate favorite & learning status if the user bookmarked an offline entry
+    const savedExternalById = new Map<string, WordEntry>();
+    const savedExternalByWord = new Map<string, WordEntry>();
+    for (let i = 0; i < words.length; i++) {
+      const w = words[i];
+      if (w.isFavorite) {
+        savedExternalById.set(w.id, w);
+        if (w.isOfflineDict || w.id.startsWith('offline_')) {
+          savedExternalByWord.set(w.word.trim().toLowerCase(), w);
+        }
+      }
     }
-    const hydratedOfflineMatches = offlineMatches.map((entry) =>
-      favoriteIdMap.has(entry.id) ? { ...entry, isFavorite: true } : entry
-    );
+    const hydratedOfflineMatches = offlineMatches.map((entry) => {
+      const saved =
+        savedExternalById.get(entry.id) ||
+        savedExternalByWord.get(entry.word.trim().toLowerCase());
+      return saved
+        ? { ...entry, id: saved.id, isFavorite: true, status: saved.status || entry.status }
+        : entry;
+    });
 
     // If Stage 1 has matches: keep Stage 1 first; only append an exact match from Stage 2 if present
     if (primaryMatches.length > 0) {
@@ -560,6 +585,7 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
     setActiveSuggestionIndex(-1);
     setOnlineResults([]);
     setOnlineErrorReason(null);
+    shouldClearOnNextTapRef.current = true;
     inputRef.current?.blur();
   };
 
@@ -674,15 +700,34 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
       });
 
     if (onlineResults.length > 0 && !hasExactLocalMatch) {
-      const onlineWordSet = new Set(onlineResults.map((w) => w.word.toLowerCase().trim()));
+      const favoriteOnlineById = new Map<string, WordEntry>();
+      const favoriteOnlineByWord = new Map<string, WordEntry>();
+      for (let i = 0; i < words.length; i++) {
+        const w = words[i];
+        if (w.isFavorite) {
+          favoriteOnlineById.set(w.id, w);
+          if (w.isOnlineDict || w.id.startsWith('online_')) {
+            favoriteOnlineByWord.set(w.word.trim().toLowerCase(), w);
+          }
+        }
+      }
+      const hydratedOnlineResults = onlineResults.map((entry) => {
+        const saved =
+          favoriteOnlineById.get(entry.id) ||
+          favoriteOnlineByWord.get(entry.word.trim().toLowerCase());
+        return saved
+          ? { ...entry, id: saved.id, isFavorite: true, status: saved.status || entry.status }
+          : entry;
+      });
+      const onlineWordSet = new Set(hydratedOnlineResults.map((w) => w.word.toLowerCase().trim()));
       const remainingLocal = localMatches.filter(
         (w) => !onlineWordSet.has(w.word.toLowerCase().trim())
       );
-      return [...sortBySearchPriority(remainingLocal), ...onlineResults];
+      return [...sortBySearchPriority(remainingLocal), ...hydratedOnlineResults];
     }
 
     return sortBySearchPriority(localMatches);
-  }, [localMatches, onlineResults, hasExactLocalMatch, searchQuery]);
+  }, [localMatches, onlineResults, hasExactLocalMatch, searchQuery, words]);
 
   const isFromOnlineDict = onlineResults.length > 0 && !hasExactLocalMatch;
 
@@ -975,7 +1020,7 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
                       {/* Heart Favorite Icon */}
                       <button
                         type="button"
-                        onClick={() => onToggleFavorite(item.id)}
+                        onClick={() => onToggleFavorite(item.id, item)}
                         className="p-2 rounded-xl text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-transform active:scale-125 cursor-pointer"
                         title={item.isFavorite ? 'Kelime defterinden çıkar' : 'Kelime defterine ekle'}
                         aria-label={item.isFavorite ? 'Kelime defterinden çıkar' : 'Kelime defterine ekle'}
@@ -1124,6 +1169,7 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
               enterKeyHint="search"
               value={searchQuery}
               onChange={(e) => {
+                shouldClearOnNextTapRef.current = false;
                 setSearchQuery(e.target.value);
                 setShowSuggestions(true);
                 setActiveSuggestionIndex(-1);
@@ -1131,8 +1177,18 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
               }}
               onFocus={() => {
                 setIsInputFocused(true);
-                setShowSuggestions(true);
                 ensureOfflineDictionaryLoaded();
+                // One-tap auto-clear: if a previous word is in the box when focusing, clear it immediately
+                if (searchQuery.length > 0) {
+                  setSearchQuery('');
+                  setShowSuggestions(false);
+                  setActiveSuggestionIndex(-1);
+                  setOnlineResults([]);
+                  setOnlineErrorReason(null);
+                  shouldClearOnNextTapRef.current = false;
+                } else {
+                  setShowSuggestions(true);
+                }
                 // Smoothly scroll search box near the top so mobile keyboards never cover it or the pop-up
                 setTimeout(() => {
                   searchBoxContainerRef.current?.scrollIntoView({
@@ -1140,6 +1196,24 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
                     block: 'start',
                   });
                 }, 120);
+              }}
+              onClick={() => {
+                // Also handle tap/click after a suggestion was selected if focus was retained on mobile WebView
+                if (shouldClearOnNextTapRef.current && searchQuery.length > 0) {
+                  shouldClearOnNextTapRef.current = false;
+                  setSearchQuery('');
+                  setShowSuggestions(false);
+                  setActiveSuggestionIndex(-1);
+                  setOnlineResults([]);
+                  setOnlineErrorReason(null);
+                  setIsInputFocused(true);
+                  inputRef.current?.focus();
+                }
+              }}
+              onBlur={() => {
+                if (searchQuery.trim().length > 0) {
+                  shouldClearOnNextTapRef.current = true;
+                }
               }}
               onKeyDown={handleKeyDown}
               placeholder="Kelime veya anlam ara (İngilizce / Türkçe)..."
@@ -1153,6 +1227,7 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
               <button
                 type="button"
                 onClick={() => {
+                  shouldClearOnNextTapRef.current = false;
                   setSearchQuery('');
                   setShowSuggestions(false);
                   setOnlineResults([]);
@@ -1711,7 +1786,7 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
                   {/* Heart Favorite Button */}
                   <button
                     type="button"
-                    onClick={() => onToggleFavorite(item.id)}
+                    onClick={() => onToggleFavorite(item.id, item)}
                     className="p-2 rounded-xl text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-transform active:scale-125 cursor-pointer"
                     title={item.isFavorite ? 'Kelime defterinden çıkar' : 'Kelime defterine ekle'}
                     aria-label={item.isFavorite ? 'Kelime defterinden çıkar' : 'Kelime defterine ekle'}

@@ -60,16 +60,27 @@ export const FavoritesView: React.FC<FavoritesViewProps> = ({
   const filteredAndSortedWords = useMemo(() => {
     let result = [...favoriteWords];
 
-    // Filter by Part of Speech
+    // Filter by Part of Speech (supports multi-POS labels on offline dictionary entries too)
     if (posFilter !== 'all') {
       result = result.filter((w) => {
         const p = w.partOfSpeech;
         const t = w.type;
-        if (posFilter === 'verb') return p === 'verb' || t === 'verb';
-        if (posFilter === 'noun') return p === 'noun' || t === 'noun';
-        if (posFilter === 'adj') return p === 'adjective' || p === 'adj' || t === 'adj';
-        if (posFilter === 'adv') return p === 'adverb' || p === 'adv' || t === 'adv';
-        if (posFilter === 'conjunction') return p === 'conjunction' || t === 'conjunction';
+        const posTokens = (w.offlinePosLabel || '')
+          .toLocaleLowerCase('tr-TR')
+          .split(/[,;/]+/)
+          .map((token) => token.trim())
+          .filter(Boolean);
+        if (posFilter === 'verb') return p === 'verb' || t === 'verb' || posTokens.includes('fiil');
+        if (posFilter === 'noun') return p === 'noun' || t === 'noun' || posTokens.includes('isim');
+        if (posFilter === 'adj') {
+          return p === 'adjective' || p === 'adj' || t === 'adj' || posTokens.includes('sıfat');
+        }
+        if (posFilter === 'adv') {
+          return p === 'adverb' || p === 'adv' || t === 'adv' || posTokens.includes('zarf');
+        }
+        if (posFilter === 'conjunction') {
+          return p === 'conjunction' || t === 'conjunction' || posTokens.includes('bağlaç');
+        }
         return true;
       });
     }
@@ -413,6 +424,10 @@ export const FavoritesView: React.FC<FavoritesViewProps> = ({
                         <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-lg bg-[#E2F0D9] dark:bg-[#0F172A] text-[#0E2F0E] dark:text-[#F8FAFC] border border-[#B4C6A6] dark:border-[#334155]">
                           Çevrimdışı Sözlük 📖
                         </span>
+                      ) : isOnlineEntry ? (
+                        <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-lg bg-[#f0fdfa] dark:bg-[#042f2e] text-[#0f766e] dark:text-[#5eead4] border border-[#5eead4] dark:border-[#115e59]">
+                          Çevrimiçi Sözlük 🌐
+                        </span>
                       ) : (
                         <span
                           className={`text-[10px] font-bold uppercase px-2.5 py-0.5 rounded-lg tracking-wide ${getCefrBadgeClass(
@@ -462,13 +477,15 @@ export const FavoritesView: React.FC<FavoritesViewProps> = ({
                       )}
                     </div>
 
-                    {/* Verb Conjugation (V1 / V2 / V3 or Regular) */}
-                    <VerbConjugationBadge
-                      word={item.word}
-                      type={item.type}
-                      partOfSpeech={item.partOfSpeech}
-                      className="pt-0.5"
-                    />
+                    {/* Verb Conjugation (V1 / V2 / V3 or Regular — Prep Cards only) */}
+                    {!isOfflineEntry && (
+                      <VerbConjugationBadge
+                        word={item.word}
+                        type={item.type}
+                        partOfSpeech={item.partOfSpeech}
+                        className="pt-0.5"
+                      />
+                    )}
                   </div>
 
                   {/* Heart Icon Button with pop animation */}

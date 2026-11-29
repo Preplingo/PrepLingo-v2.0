@@ -290,7 +290,11 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
                   {/* Top Bar: Level Badge & Bookmark */}
                   <div className="flex items-center justify-between">
                     <span className={`text-xs uppercase px-2.5 py-1 rounded-lg tracking-wide ${getCefrBadgeClass(currentWord.cefrLevel)}`}>
-                      {currentWord.cefrLevel}
+                      {currentWord.isOfflineDict
+                        ? 'Çevrimdışı Sözlük'
+                        : currentWord.isOnlineDict
+                          ? 'Çevrimiçi Sözlük'
+                          : currentWord.cefrLevel}
                     </span>
                     <button
                       type="button"
@@ -336,14 +340,16 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
                     </div>
                     <div className="pt-1">
                       <span className={`text-xs px-2.5 py-1 rounded-lg inline-block ${getPosBadgeClass(currentWord.partOfSpeech)}`}>
-                        {getPosTurkishLabel(currentWord.partOfSpeech)}
+                        {currentWord.offlinePosLabel || getPosTurkishLabel(currentWord.partOfSpeech)}
                       </span>
-                      <VerbConjugationBadge
-                        word={currentWord.word}
-                        type={currentWord.type}
-                        partOfSpeech={currentWord.partOfSpeech}
-                        className="justify-center mt-1.5"
-                      />
+                      {!currentWord.isOfflineDict && (
+                        <VerbConjugationBadge
+                          word={currentWord.word}
+                          type={currentWord.type}
+                          partOfSpeech={currentWord.partOfSpeech}
+                          className="justify-center mt-1.5"
+                        />
+                      )}
                     </div>
                   </div>
 
@@ -357,7 +363,7 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
                   {/* Top Bar: Word hint & Bookmark */}
                   <div className="flex items-center justify-between text-xs text-[#047857] dark:text-[#6ee7b7]">
                     <span className="font-bold uppercase tracking-wider">
-                      {currentWord.word} · {getPosTurkishLabel(currentWord.partOfSpeech)}
+                      {currentWord.word} · {currentWord.offlinePosLabel || getPosTurkishLabel(currentWord.partOfSpeech)}
                     </span>
                     <button
                       type="button"
@@ -384,31 +390,37 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
                       {currentWord.trMeaning}
                     </h3>
 
-                    <VerbConjugationBadge
-                      word={currentWord.word}
-                      type={currentWord.type}
-                      partOfSpeech={currentWord.partOfSpeech}
-                      className="justify-center mb-2"
-                    />
+                    {!currentWord.isOfflineDict && (
+                      <VerbConjugationBadge
+                        word={currentWord.word}
+                        type={currentWord.type}
+                        partOfSpeech={currentWord.partOfSpeech}
+                        className="justify-center mb-2"
+                      />
+                    )}
 
-                    <div className="max-w-lg mx-auto bg-[#f8fafc] dark:bg-[#0f172a] p-3.5 rounded-2xl border border-[#e2e8f0] dark:border-[#334155] space-y-1.5">
-                      <div className="flex items-center justify-center gap-2">
-                        <p className="text-[#0f172a] dark:text-[#f8fafc] italic font-medium text-sm sm:text-base">
-                          &quot;{currentWord.enExample}&quot;
-                        </p>
-                        <button
-                          type="button"
-                          onClick={(e) => handleSpeakEnglish(e, currentWord.enExample)}
-                          className="p-1 rounded text-[#16a34a] dark:text-[#34d399] hover:bg-[#ecfdf5] dark:hover:bg-[#334155] transition-colors shrink-0"
-                          title="İngilizce örnek cümleyi dinle"
-                        >
-                          <Volume2 width={16} height={16} fill="none" stroke="#16a34a" className="w-4 h-4" />
-                        </button>
+                    {currentWord.enExample && currentWord.enExample.trim().length > 0 && (
+                      <div className="max-w-lg mx-auto bg-[#f8fafc] dark:bg-[#0f172a] p-3.5 rounded-2xl border border-[#e2e8f0] dark:border-[#334155] space-y-1.5">
+                        <div className="flex items-center justify-center gap-2">
+                          <p className="text-[#0f172a] dark:text-[#f8fafc] italic font-medium text-sm sm:text-base">
+                            &quot;{currentWord.enExample}&quot;
+                          </p>
+                          <button
+                            type="button"
+                            onClick={(e) => handleSpeakEnglish(e, currentWord.enExample)}
+                            className="p-1 rounded text-[#16a34a] dark:text-[#34d399] hover:bg-[#ecfdf5] dark:hover:bg-[#334155] transition-colors shrink-0"
+                            title="İngilizce örnek cümleyi dinle"
+                          >
+                            <Volume2 width={16} height={16} fill="none" stroke="#16a34a" className="w-4 h-4" />
+                          </button>
+                        </div>
+                        {currentWord.trExample && currentWord.trExample.trim().length > 0 && (
+                          <p className="text-[#475569] dark:text-[#94a3b8] text-sm">
+                            &quot;{currentWord.trExample}&quot;
+                          </p>
+                        )}
                       </div>
-                      <p className="text-[#475569] dark:text-[#94a3b8] text-sm">
-                        &quot;{currentWord.trExample}&quot;
-                      </p>
-                    </div>
+                    )}
                   </div>
 
                   {/* Bottom Prompt */}
