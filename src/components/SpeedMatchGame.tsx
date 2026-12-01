@@ -21,6 +21,7 @@ import {
 import { WordEntry } from '../types';
 import { speakText } from '../utils/textToSpeech';
 import { getCefrBadgeClass } from '../utils/themeBadges';
+import { registerBackHandler } from '../utils/backButtonGuard';
 import confetti from 'canvas-confetti';
 
 export type DeckFilter = 'all' | 'a1-a2' | 'b1-b2' | 'favorites';
@@ -115,6 +116,21 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
   // Filter & Deck state
   const [deckFilter, setDeckFilter] = useState<DeckFilter>('all');
   const [gameState, setGameState] = useState<'idle' | 'playing' | 'round_completed'>('idle');
+  const gameStateRef = useRef(gameState);
+
+  useEffect(() => {
+    gameStateRef.current = gameState;
+  }, [gameState]);
+
+  useEffect(() => {
+    return registerBackHandler(() => {
+      if (gameStateRef.current === 'round_completed') {
+        setGameState('idle');
+        return true;
+      }
+      return false;
+    });
+  }, []);
 
   // Active board tiles (6 pairs = 6 En tiles and 6 Tr tiles)
   const [enTiles, setEnTiles] = useState<GameTile[]>([]);

@@ -7,6 +7,8 @@ interface HeaderProps {
   onOpenAbout: () => void;
   darkMode: boolean;
   onToggleDarkMode: () => void;
+  onNavigateHome?: () => void;
+  isHome?: boolean;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -14,7 +16,15 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenAbout,
   darkMode,
   onToggleDarkMode,
+  onNavigateHome,
+  isHome = true,
 }) => {
+  const handleBrandClick = () => {
+    if (!isHome && onNavigateHome) {
+      onNavigateHome();
+    }
+  };
+
   return (
     <header
       style={{
@@ -24,8 +34,18 @@ export const Header: React.FC<HeaderProps> = ({
       className="sticky top-0 z-30 w-full bg-[#FFFFFF] dark:bg-[#1E293B] border-b border-[#B4C6A6] dark:border-[#334155] transition-colors overflow-x-hidden"
     >
       <div className="max-w-6xl mx-auto px-2.5 sm:px-6 h-16 flex items-center justify-between gap-1.5 sm:gap-4">
-        {/* Brand & Wordmark (clean and compact, min-w-0 for long subtitle safety) */}
-        <div className="flex items-center gap-2 min-w-0">
+        {/* Brand & Wordmark (clicking returns to Dictionary when on another tab) */}
+        <button
+          type="button"
+          onClick={handleBrandClick}
+          aria-label={!isHome ? 'Sözlük ana sayfasına dön' : 'PrepLingo'}
+          title={!isHome ? 'Sözlük ana sayfasına dön' : undefined}
+          className={`flex items-center gap-2 min-w-0 text-left rounded-xl py-1 pr-1.5 -ml-1 pl-1 transition-all ${
+            !isHome
+              ? 'cursor-pointer hover:opacity-85 active:scale-[0.98]'
+              : 'cursor-default'
+          }`}
+        >
           <div className="shrink-0">
             <AppLogo size={32} />
           </div>
@@ -48,7 +68,7 @@ export const Header: React.FC<HeaderProps> = ({
               Üniversite Hazırlık, YDS/IELTS/TOEFL ve Tüm İngilizce Öğrenenler İçin Sözlük &amp; Çalışma Platformu
             </p>
           </div>
-        </div>
+        </button>
 
         {/* Right-Side Action Controls: Kelime Ekle, Bilgi, and Gece/Gündüz Modu */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">

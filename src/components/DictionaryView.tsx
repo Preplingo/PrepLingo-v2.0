@@ -23,6 +23,7 @@ import {
 import { WordEntry, CefrFilter, PosFilter, WordStatus } from '../types';
 import { fastMatchWord, getWordSearchIndex, normalizeForSearch } from '../utils/turkishSearch';
 import { speakText } from '../utils/textToSpeech';
+import { registerBackHandler } from '../utils/backButtonGuard';
 import { getCefrBadgeClass, getPosBadgeClass, getPosTurkishLabel } from '../utils/themeBadges';
 import { VerbConjugationBadge } from '../utils/verbConjugation';
 import {
@@ -329,6 +330,56 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
       document.removeEventListener('mousedown', handlePointerOutside);
       document.removeEventListener('touchstart', handlePointerOutside);
     };
+  }, []);
+
+  // Layer 1 Back Button handler: close live autocomplete pop-up, expanded detail card, or active search result before exiting
+  const backStateRef = useRef({
+    isDropdownVisible: false,
+    expandedCardId: null as string | null,
+    expandedDirCardId: null as string | null,
+    hasSearchQuery: false,
+  });
+
+  useEffect(() => {
+    backStateRef.current = {
+      isDropdownVisible: showSuggestions && suggestions.length > 0,
+      expandedCardId,
+      expandedDirCardId,
+      hasSearchQuery: searchQuery.trim().length > 0,
+    };
+  }, [showSuggestions, suggestions.length, expandedCardId, expandedDirCardId, searchQuery]);
+
+  useEffect(() => {
+    return registerBackHandler(() => {
+      const state = backStateRef.current;
+      // 1. Close open live autocomplete pop-up first
+      if (state.isDropdownVisible) {
+        setShowSuggestions(false);
+        setIsInputFocused(false);
+        setActiveSuggestionIndex(-1);
+        inputRef.current?.blur();
+        return true;
+      }
+      // 2. Collapse any open word detail card drawer
+      if (state.expandedCardId !== null || state.expandedDirCardId !== null) {
+        setExpandedCardId(null);
+        setExpandedDirCardId(null);
+        return true;
+      }
+      // 3. Close active searched word detail view and return to clean Dictionary view
+      if (state.hasSearchQuery) {
+        setSearchQuery('');
+        setOnlineResults([]);
+        setOnlineErrorReason(null);
+        setHighlightedWordId(null);
+        setShowSuggestions(false);
+        setIsInputFocused(false);
+        shouldClearOnNextTapRef.current = false;
+        inputRef.current?.blur();
+        return true;
+      }
+      return false;
+    });
   }, []);
 
   // Explicit Search Submit handler (Arrow button click or mobile/desktop Enter key)

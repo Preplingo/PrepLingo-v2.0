@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { WordEntry, ActiveTab, WordStatus } from './types';
+import { runBackHandlers } from './utils/backButtonGuard';
 import { INITIAL_WORDS, deduplicateWordEntries } from './data/initialWords';
 import { Header } from './components/Header';
 import { BottomNav } from './components/BottomNav';
@@ -203,6 +204,176 @@ export default function App() {
   const [isAddWordOpen, setIsAddWordOpen] = useState(false);
   const [isAboutOpen, setIsAboutOpen] = useState(false);
   const [practiceWordId, setPracticeWordId] = useState<string | undefined>(undefined);
+
+  // 3-Layer Back Button Safety Valve ("Geri Tuşu Emniyet Sibobu")
+  const [showExitToast, setShowExitToast] = useState(false);
+  const activeTabRef = useRef<ActiveTab>(activeTab);
+  const isAddWordOpenRef = useRef<boolean>(isAddWordOpen);
+  const isAboutOpenRef = useRef<boolean>(isAboutOpen);
+  const exitArmedRef = useRef<boolean>(false);
+  const isExitingRef = useRef<boolean>(false);
+  const ignoreNextPopRef = useRef<boolean>(false);
+  const hasGestureGuardRef = useRef<boolean>(false);
+  const exitTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    activeTabRef.current = activeTab;
+  }, [activeTab]);
+
+  useEffect(() => {
+    isAddWordOpenRef.current = isAddWordOpen;
+  }, [isAddWordOpen]);
+
+  useEffect(() => {
+    isAboutOpenRef.current = isAboutOpen;
+  }, [isAboutOpen]);
+
+  const pushGuardState = useCallback((tag: 'preplingo_guard_init' | 'preplingo_guard_active') => {
+    if (typeof window === 'undefined') return;
+    try {
+      if (window.history.state?.preplingoGuard !== tag) {
+        window.history.pushState({ preplingoGuard: tag }, '', window.location.href);
+      }
+    } catch {
+      // Ignore History API restrictions in sandboxed environments
+    }
+  }, []);
+
+  const clearExitPrompt = useCallback(() => {
+    if (exitTimerRef.current !== null) {
+      window.clearTimeout(exitTimerRef.current);
+      exitTimerRef.current = null;
+    }
+    exitArmedRef.current = false;
+    setShowExitToast(false);
+  }, []);
+
+  // If the user switches tabs or opens a modal during the 2-second exit window, cancel the exit prompt and re-arm the guard
+  useEffect(() => {
+    if (exitArmedRef.current && (activeTab !== 'dictionary' || isAboutOpen || isAddWordOpen)) {
+      clearExitPrompt();
+      pushGuardState('preplingo_guard_active');
+    }
+  }, [activeTab, isAboutOpen, isAddWordOpen, clearExitPrompt, pushGuardState]);
+
+  // Mount-time + first-gesture history trap & 3-layer popstate listener (Mobile Chrome / Android WebView / TWA compatible)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    const GUARD_ROOT = 'preplingo_root';
+    const GUARD_INIT = 'preplingo_guard_init';
+    const GUARD_ACTIVE = 'preplingo_guard_active';
+
+    // 1. Seed initial guard state on page load
+    try {
+      const currentTag = window.history.state?.preplingoGuard;
+      if (currentTag !== GUARD_INIT && currentTag !== GUARD_ACTIVE) {
+        window.history.replaceState(
+          { ...(window.history.state || {}), preplingoGuard: GUARD_ROOT },
+          '',
+          window.location.href
+        );
+        window.history.pushState({ preplingoGuard: GUARD_INIT }, '', window.location.href);
+      }
+    } catch {
+      // Ignore History API restrictions
+    }
+
+    // 2. Push gesture-backed guard entry on first user interaction (required by Mobile Chrome / TWA History Intervention)
+    const handleFirstUserGesture = () => {
+      if (hasGestureGuardRef.current || exitArmedRef.current || isExitingRef.current) return;
+      hasGestureGuardRef.current = true;
+      pushGuardState(GUARD_ACTIVE);
+    };
+
+    window.addEventListener('touchstart', handleFirstUserGesture, { capture: true, passive: true });
+    window.addEventListener('click', handleFirstUserGesture, { capture: true, passive: true });
+
+    // 3. 3-Layer Back Button Interceptor
+    const handlePopState = (event: PopStateEvent) => {
+      if (ignoreNextPopRef.current) {
+        ignoreNextPopRef.current = false;
+        return;
+      }
+
+      if (isExitingRef.current) {
+        return;
+      }
+
+      // Layer 1: Close any open modal, word detail card, or live autocomplete pop-up
+      let layer1Handled = false;
+      if (isAboutOpenRef.current) {
+        setIsAboutOpen(false);
+        layer1Handled = true;
+      } else if (isAddWordOpenRef.current) {
+        setIsAddWordOpen(false);
+        layer1Handled = true;
+      } else if (runBackHandlers()) {
+        layer1Handled = true;
+      }
+
+      if (layer1Handled) {
+        clearExitPrompt();
+        pushGuardState(GUARD_ACTIVE);
+        return;
+      }
+
+      // Layer 2: If on any non-Dictionary tab (Kartlar, Defterim, Oyun, Alıştırmalar), return to Sözlük
+      if (activeTabRef.current !== 'dictionary') {
+        clearExitPrompt();
+        setActiveTab('dictionary');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        pushGuardState(GUARD_ACTIVE);
+        return;
+      }
+
+      // Layer 3: On Sözlük home screen with no open pop-ups — 2-press exit confirmation within 2 seconds
+      if (exitArmedRef.current) {
+        clearExitPrompt();
+        isExitingRef.current = true;
+        const stateTag = event.state?.preplingoGuard;
+        if (stateTag === GUARD_INIT || stateTag === GUARD_ACTIVE) {
+          window.history.back();
+        }
+        return;
+      }
+
+      // First back press on Home: show 2s toast and arm exit
+      exitArmedRef.current = true;
+      setShowExitToast(true);
+
+      // In environments that didn't skip GUARD_INIT, silently step onto GUARD_ROOT so the 2nd press exits natively
+      if (event.state?.preplingoGuard === GUARD_INIT) {
+        ignoreNextPopRef.current = true;
+        window.history.back();
+      }
+
+      if (exitTimerRef.current !== null) {
+        window.clearTimeout(exitTimerRef.current);
+      }
+      exitTimerRef.current = window.setTimeout(() => {
+        exitTimerRef.current = null;
+        exitArmedRef.current = false;
+        setShowExitToast(false);
+        if (!isExitingRef.current) {
+          pushGuardState(GUARD_ACTIVE);
+          hasGestureGuardRef.current = false;
+        }
+      }, 2000);
+    };
+
+    window.addEventListener('popstate', handlePopState);
+
+    return () => {
+      window.removeEventListener('touchstart', handleFirstUserGesture, { capture: true });
+      window.removeEventListener('click', handleFirstUserGesture, { capture: true });
+      window.removeEventListener('popstate', handlePopState);
+      if (exitTimerRef.current !== null) {
+        window.clearTimeout(exitTimerRef.current);
+        exitTimerRef.current = null;
+      }
+    };
+  }, [clearExitPrompt, pushGuardState]);
 
   // Sync favorites to localStorage with O(1) set operations & full offline/online dictionary persistence
   const handleToggleFavorite = (id: string, fallbackEntry?: WordEntry) => {
@@ -486,6 +657,11 @@ export default function App() {
         onOpenAbout={() => setIsAboutOpen(true)}
         darkMode={darkMode}
         onToggleDarkMode={toggleDarkMode}
+        isHome={activeTab === 'dictionary'}
+        onNavigateHome={() => {
+          setActiveTab('dictionary');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
       />
 
       <OfflineIndicator />
@@ -575,6 +751,18 @@ export default function App() {
           ).length
         }
       />
+
+      {/* Layer 3 Double-Back Exit Confirmation Toast (2s, right above BottomNav) */}
+      {showExitToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          style={{ backgroundColor: '#0F172A', color: '#FFFFFF', borderColor: '#334155' }}
+          className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-2rem)] max-w-sm px-4 py-3 rounded-2xl border shadow-xl text-center text-xs sm:text-sm font-semibold tracking-tight pointer-events-none animate-in fade-in slide-in-from-bottom-2 duration-200"
+        >
+          Uygulamadan çıkmak için geri tuşuna tekrar basın
+        </div>
+      )}
 
       {/* Material 3 Bottom Navigation Bar */}
       <BottomNav

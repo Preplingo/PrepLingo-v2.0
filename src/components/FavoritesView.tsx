@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   Heart,
   Volume2,
@@ -15,6 +15,7 @@ import {
 import { WordEntry, PartOfSpeech, CefrLevel, WordStatus } from '../types';
 import { VerbConjugationBadge } from '../utils/verbConjugation';
 import { ProgressView } from './ProgressView';
+import { registerBackHandler } from '../utils/backButtonGuard';
 
 interface FavoritesViewProps {
   words: WordEntry[];
@@ -50,6 +51,21 @@ export const FavoritesView: React.FC<FavoritesViewProps> = ({
   const [sortOption, setSortOption] = useState<FavSortOption>('recent');
   const [expandedCardId, setExpandedCardId] = useState<string | null>(null);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
+  const expandedCardIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    expandedCardIdRef.current = expandedCardId;
+  }, [expandedCardId]);
+
+  useEffect(() => {
+    return registerBackHandler(() => {
+      if (expandedCardIdRef.current !== null) {
+        setExpandedCardId(null);
+        return true;
+      }
+      return false;
+    });
+  }, []);
 
   // Filter only favorited words
   const favoriteWords = useMemo(() => {

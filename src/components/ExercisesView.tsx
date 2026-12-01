@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { WordEntry } from '../types';
+import { registerBackHandler } from '../utils/backButtonGuard';
 import {
   ExerciseMode,
   ExerciseLevelFilter,
@@ -90,6 +91,22 @@ export const ExercisesView: React.FC<ExercisesViewProps> = ({
   onAddWordsToFavorites,
 }) => {
   const [activeMode, setActiveMode] = useState<ExerciseMode | null>(null);
+  const activeModeRef = useRef<ExerciseMode | null>(null);
+
+  useEffect(() => {
+    activeModeRef.current = activeMode;
+  }, [activeMode]);
+
+  useEffect(() => {
+    return registerBackHandler(() => {
+      if (activeModeRef.current !== null) {
+        setActiveMode(null);
+        setShowSummary(false);
+        return true;
+      }
+      return false;
+    });
+  }, []);
   const [levelFilter, setLevelFilter] = useState<ExerciseLevelFilter>('all');
   const [emptyNotice, setEmptyNotice] = useState<string | null>(null);
   const [stats, setStats] = useState<ExerciseStats>(() => loadStats());
