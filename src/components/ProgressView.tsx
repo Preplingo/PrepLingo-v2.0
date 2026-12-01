@@ -192,7 +192,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
           {/* Defterim */}
           <div className="bg-[#0f172a] rounded-2xl p-3.5 border border-[#312e81] space-y-1">
             <span className="text-[#fda4af] text-xs font-medium flex items-center gap-1">
-              <Heart width={14} height={14} fill="#f43f5e" stroke="#f43f5e" className="w-3.5 h-3.5 shrink-0" />
+              <Heart width={14} height={14} fill="#f43f5e" stroke="#fda4af" className="w-3.5 h-3.5 shrink-0" />
               <span className="truncate">Defterim</span>
             </span>
             <span className="text-2xl font-bold font-mono text-[#ffffff] block">

@@ -10,7 +10,6 @@ import { GamesView } from './components/GamesView';
 import { ExercisesView } from './components/ExercisesView';
 import { AddWordModal } from './components/AddWordModal';
 import { AboutModal } from './components/AboutModal';
-import { BuyCoffeeModal } from './components/BuyCoffeeModal';
 import { SplashScreen } from './components/SplashScreen';
 import { OfflineIndicator } from './components/OfflineIndicator';
 
@@ -21,7 +20,6 @@ import {
 } from './data/offlineDictionaryLoader';
 import { findInEssentialFallback } from './data/essentialFallback';
 import { getCachedOnlineWord } from './utils/onlineDictionary';
-import { exportAllWordsToExcel } from './utils/excelExport';
 
 const STORAGE_KEY_CUSTOM_WORDS = 'preplingo_custom_words_v1';
 const STORAGE_KEY_FAVS = 'preplingo_favs_v2';
@@ -204,8 +202,6 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('dictionary');
   const [isAddWordOpen, setIsAddWordOpen] = useState(false);
   const [isAboutOpen, setIsAboutOpen] = useState(false);
-  const [isCoffeeModalOpen, setIsCoffeeModalOpen] = useState(false);
-  const [isExportingExcel, setIsExportingExcel] = useState(false);
   const [practiceWordId, setPracticeWordId] = useState<string | undefined>(undefined);
 
   // Sync favorites to localStorage with O(1) set operations & full offline/online dictionary persistence
@@ -471,18 +467,6 @@ export default function App() {
     setActiveTab('games');
   };
 
-  const handleExportExcel = async () => {
-    if (isExportingExcel) return;
-    setIsExportingExcel(true);
-    try {
-      await exportAllWordsToExcel(words);
-    } catch (err) {
-      console.error('Excel export failed:', err);
-    } finally {
-      setIsExportingExcel(false);
-    }
-  };
-
   const favoritesCount = words.filter((w) => w.isFavorite).length;
 
   return (
@@ -500,9 +484,6 @@ export default function App() {
       <Header
         onOpenAddWord={() => setIsAddWordOpen(true)}
         onOpenAbout={() => setIsAboutOpen(true)}
-        onOpenBuyCoffee={() => setIsCoffeeModalOpen(true)}
-        onExportExcel={handleExportExcel}
-        isExportingExcel={isExportingExcel}
         darkMode={darkMode}
         onToggleDarkMode={toggleDarkMode}
       />
@@ -593,13 +574,6 @@ export default function App() {
               !w.id.startsWith('online_')
           ).length
         }
-      />
-
-      {/* Buy Me a Coffee Modal */}
-      <BuyCoffeeModal
-        isOpen={isCoffeeModalOpen}
-        onClose={() => setIsCoffeeModalOpen(false)}
-        darkMode={darkMode}
       />
 
       {/* Material 3 Bottom Navigation Bar */}

@@ -559,7 +559,7 @@ export const ExercisesView: React.FC<ExercisesViewProps> = ({
           isJustAdded
             ? 'bg-[#dcfce7] dark:bg-[#064e3b] border-[#16a34a] dark:border-[#10b981] text-[#15803d] dark:text-[#6ee7b7] cursor-default'
             : isAlreadySaved
-            ? 'bg-[#fff1f2] dark:bg-[#4c0519] border-[#fda4af] dark:border-[#be123c] text-[#9f1239] dark:text-[#fecdd3] hover:border-[#ef4444] cursor-pointer active:scale-95'
+            ? 'bg-[#fff1f2] dark:bg-[#4c0519] border-[#fecdd3] dark:border-[#9f1239] text-[#be123c] dark:text-[#fda4af] hover:border-[#e11d48] cursor-pointer active:scale-95'
             : 'bg-[#ffffff] dark:bg-[#0f172a] border-[#cbd5e1] dark:border-[#475569] text-[#0f172a] dark:text-[#f8fafc] hover:border-[#fb7185] cursor-pointer active:scale-95'
         }`}
         title={
@@ -567,15 +567,15 @@ export const ExercisesView: React.FC<ExercisesViewProps> = ({
             ? `"${displayWord}" Defterime eklendi`
             : isAlreadySaved
             ? `"${displayWord}" kelimesi zaten defterinizde mevcuttur`
-            : `"${displayWord}" (${word.trMeaning}) kelimesini Defterime ekle`
+            : `"${displayWord}" (${word.trMeaning}) kelimesini Deftere Ekle`
         }
       >
         <Heart
           width={15}
           height={15}
-          fill={isHeartFilled ? '#ef4444' : 'none'}
-          stroke={isHeartFilled ? '#ef4444' : '#f43f5e'}
-          className="w-4 h-4 shrink-0"
+          fill={isHeartFilled ? '#e11d48' : 'none'}
+          stroke={isHeartFilled ? '#e11d48' : '#64748B'}
+          className={`w-4 h-4 shrink-0 ${isHeartFilled ? '' : 'dark:stroke-current'}`}
         />
         <span>{isJustAdded ? 'Eklendi ✓' : `"${displayWord}" Ekle`}</span>
       </button>
@@ -595,18 +595,18 @@ export const ExercisesView: React.FC<ExercisesViewProps> = ({
           }}
           className={`min-h-[34px] min-w-[34px] px-2 py-1 rounded-lg border text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition-all cursor-pointer shrink-0 ${
             isSaved
-              ? 'bg-[#fff1f2] dark:bg-[#4c0519] border-[#fb7185] text-[#be123c] dark:text-[#fda4af]'
+              ? 'bg-[#fff1f2] dark:bg-[#4c0519] border-[#fecdd3] dark:border-[#9f1239] text-[#be123c] dark:text-[#fda4af]'
               : 'bg-[#f8fafc] dark:bg-[#0f172a] border-[#e2e8f0] dark:border-[#334155] text-[#475569] dark:text-[#cbd5e1] hover:border-[#fb7185]'
           }`}
-          title={isSaved ? 'Defterimden çıkar' : `"${word.word}" kelimesini Defterime ekle`}
-          aria-label={isSaved ? `${word.word} defterimden çıkar` : `${word.word} defterime ekle`}
+          title={isSaved ? 'Defterimden Çıkar' : `"${word.word}" kelimesini Deftere Ekle`}
+          aria-label={isSaved ? `${word.word} defterimden çıkar` : `${word.word} deftere ekle`}
         >
           <Heart
             width={13}
             height={13}
-            fill={isSaved ? '#f43f5e' : 'none'}
-            stroke={isSaved ? '#f43f5e' : '#64748b'}
-            className="w-3.5 h-3.5 shrink-0"
+            fill={isSaved ? '#e11d48' : 'none'}
+            stroke={isSaved ? '#e11d48' : '#64748b'}
+            className={`w-3.5 h-3.5 shrink-0 ${isSaved ? '' : 'dark:stroke-current'}`}
           />
           <span className="hidden sm:inline whitespace-nowrap">{isSaved ? 'Defterimde' : 'Ekle'}</span>
         </button>
@@ -622,19 +622,19 @@ export const ExercisesView: React.FC<ExercisesViewProps> = ({
         }}
         className={`min-h-[40px] px-3.5 py-2 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap active:scale-95 ${
           isSaved
-            ? 'bg-[#fff1f2] dark:bg-[#4c0519] border-[#fb7185] text-[#be123c] dark:text-[#fda4af]'
+            ? 'bg-[#fff1f2] dark:bg-[#4c0519] border-[#fecdd3] dark:border-[#9f1239] text-[#be123c] dark:text-[#fda4af]'
             : 'bg-[#ffffff] dark:bg-[#0f172a] border-[#cbd5e1] dark:border-[#475569] text-[#0f172a] dark:text-[#f8fafc] hover:border-[#fb7185]'
         }`}
-        title={isSaved ? 'Defterimden çıkar' : 'Defterime ekle'}
+        title={isSaved ? 'Defterimden Çıkar' : 'Deftere Ekle'}
       >
         <Heart
           width={15}
           height={15}
-          fill={isSaved ? '#f43f5e' : 'none'}
-          stroke="#f43f5e"
-          className="w-4 h-4 shrink-0"
+          fill={isSaved ? '#e11d48' : 'none'}
+          stroke={isSaved ? '#e11d48' : '#64748B'}
+          className={`w-4 h-4 shrink-0 ${isSaved ? '' : 'dark:stroke-current'}`}
         />
-        <span>{isSaved ? 'Defterimde' : 'Defterime Ekle'}</span>
+        <span>{isSaved ? 'Defterimde' : 'Deftere Ekle'}</span>
       </button>
     );
   };
@@ -908,9 +908,9 @@ export const ExercisesView: React.FC<ExercisesViewProps> = ({
                     unsavedMissedEntries
                   )
                 }
-                className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[#fff1f2] dark:bg-[#4c0519] hover:bg-[#ffe4e6] dark:hover:bg-[#881337] border border-[#fda4af] dark:border-[#be123c] text-[#be123c] dark:text-[#fecdd3] font-semibold text-xs sm:text-sm inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
+                className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[#fff1f2] dark:bg-[#4c0519] hover:bg-[#ffe4e6] dark:hover:bg-[#881337] border border-[#fecdd3] dark:border-[#9f1239] text-[#be123c] dark:text-[#fda4af] font-semibold text-xs sm:text-sm inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
               >
-                <Heart width={15} height={15} fill="#f43f5e" stroke="#f43f5e" className="w-4 h-4 shrink-0" />
+                <Heart width={15} height={15} fill="#e11d48" stroke="#e11d48" className="w-4 h-4 shrink-0" />
                 <span>Yanlışları Defterime Ekle ({unsavedMissedEntries.length})</span>
               </button>
             )}
@@ -1836,7 +1836,7 @@ export const ExercisesView: React.FC<ExercisesViewProps> = ({
       <div className="p-4 rounded-2xl bg-[#ffffff] dark:bg-[#1e293b] border border-[#e2e8f0] dark:border-[#334155] flex items-start gap-3">
         <BookOpen width={18} height={18} fill="none" stroke="#16a34a" className="w-5 h-5 shrink-0 mt-0.5" />
         <p className="text-xs sm:text-sm text-[#475569] dark:text-[#94a3b8] leading-relaxed">
-          Seçtiğiniz CEFR seviyesi tüm test türlerine (Çoktan Seçmeli, Cloze Test ve Eş Anlamlılar) birebir uygulanır. Test sırasında bilmediğiniz herhangi bir kelimeyi yanındaki kalp ikonuyla tek tıkla <strong className="text-[#0f172a] dark:text-[#f8fafc]">Defterim</strong> listenize kaydedebilirsiniz.
+          Seçtiğiniz CEFR seviyesi tüm test türlerine (Çoktan Seçmeli, Cloze Test ve Eş Anlamlılar) birebir uygulanır. Test sırasında bilmediğiniz herhangi bir kelimeyi yanındaki kalp simgesiyle tek tıkla <strong className="text-[#0f172a] dark:text-[#f8fafc]">Defterim</strong> listenize kaydedebilirsiniz.
         </p>
       </div>
     </div>

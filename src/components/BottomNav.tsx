@@ -66,7 +66,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({ activeTab, onTabChange, fa
                     className={`absolute -top-1 -right-1 px-1.5 py-0.2 rounded-full text-[9px] font-bold font-mono tabular-nums border ${
                       isActive
                         ? 'bg-[#FFFFFF] text-[#2E7D32] dark:text-[#4F46E5] border-[#2E7D32] dark:border-[#3F51B5]'
-                        : 'bg-[#E11D48] text-[#FFFFFF] border-[#BE123C]'
+                        : 'bg-[#e11d48] text-[#FFFFFF] border-[#be123c]'
                     }`}
                   >
                     {favoritesCount > 99 ? '99+' : favoritesCount}

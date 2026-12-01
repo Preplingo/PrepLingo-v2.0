@@ -14,7 +14,6 @@ import {
   Hourglass,
   Layers,
   Medal,
-  BookOpen,
   TrendingUp,
   Home,
   X,
@@ -203,9 +202,14 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
     [words]
   );
 
+  const getRequiredFavoritesCount = (mode: MatchGameMode): number =>
+    mode === 'time_attack' ? 30 : 5;
+
   const activePool = getFilteredPool(deckFilter);
   const savedWords = words.filter((w) => Boolean(w.isFavorite));
-  const isFavoritesInsufficient = deckFilter === 'favorites' && savedWords.length < 5;
+  const requiredFavoritesCount = getRequiredFavoritesCount(gameMode);
+  const isFavoritesInsufficient =
+    deckFilter === 'favorites' && savedWords.length < requiredFavoritesCount;
 
   /**
    * Helper to create a paired GameTile from a WordEntry
@@ -249,7 +253,8 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
 
       if (filter === 'favorites') {
         const pool = words.filter((w) => Boolean(w.isFavorite));
-        if (pool.length < 5) {
+        const minRequired = getRequiredFavoritesCount(mode);
+        if (pool.length < minRequired) {
           setEnTiles([]);
           setTrTiles([]);
           return false;
@@ -335,7 +340,7 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
   const handleStartGame = (filter = deckFilter, mode = gameMode, excludeWordIds?: Set<string>) => {
     if (filter === 'favorites') {
       const favCount = words.filter((w) => Boolean(w.isFavorite)).length;
-      if (favCount < 5) return;
+      if (favCount < getRequiredFavoritesCount(mode)) return;
     }
     const success = initRound(filter, mode, excludeWordIds);
     if (success) {
@@ -420,7 +425,7 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
   const handleFilterChange = (newFilter: DeckFilter) => {
     setDeckFilter(newFilter);
     const pool = getFilteredPool(newFilter);
-    if (newFilter === 'favorites' && pool.length < 5) {
+    if (newFilter === 'favorites' && pool.length < getRequiredFavoritesCount(gameMode)) {
       setGameState('idle');
       return;
     }
@@ -434,6 +439,10 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
   // Mode change handler (Classic vs 60s Time Attack)
   const handleModeChange = (newMode: MatchGameMode) => {
     setGameMode(newMode);
+    if (deckFilter === 'favorites' && savedWords.length < getRequiredFavoritesCount(newMode)) {
+      setGameState('idle');
+      return;
+    }
     if (gameState === 'playing') {
       initRound(deckFilter, newMode);
     }
@@ -449,7 +458,7 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
     let waveTarget = 6;
     if (deckFilter === 'favorites') {
       const favPool = words.filter((w) => Boolean(w.isFavorite));
-      if (favPool.length < 5) return;
+      if (favPool.length < getRequiredFavoritesCount(gameMode)) return;
       waveTarget = favPool.length === 5 ? 5 : 6;
       if (availableReplenishPoolRef.current.length < waveTarget) {
         availableReplenishPoolRef.current = weightedSampleWithoutReplacement(
@@ -497,7 +506,7 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
     setTimeout(() => {
       setIsWaveTransitioning(false);
     }, 350);
-  }, [activePool, deckFilter, words, notebookMistakes]);
+  }, [activePool, deckFilter, gameMode, words, notebookMistakes]);
 
   /**
    * Strict Validation Logic:
@@ -749,7 +758,7 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
     { id: 'all', label: 'Tümü' },
     { id: 'a1-a2', label: 'A1 - A2' },
     { id: 'b1-b2', label: 'B1 - B2' },
-    { id: 'favorites', label: 'Kelime Defterim 📖', hasIcon: true },
+    { id: 'favorites', label: 'Kelime Defterim', hasIcon: true },
   ];
 
   return (
@@ -863,11 +872,11 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
                   }`}
                 >
                   {btn.hasIcon && (
-                    <BookOpen
+                    <Heart
                       width={14}
                       height={14}
-                      fill="none"
-                      stroke={isActive ? '#ffffff' : '#f43f5e'}
+                      fill={isActive ? '#ffffff' : '#f43f5e'}
+                      stroke={isActive ? '#ffffff' : '#e11d48'}
                       className="w-3.5 h-3.5 shrink-0"
                     />
                   )}
@@ -948,21 +957,23 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
         </div>
       </div>
 
-      {/* 3. Single Unified Empty State when Kelime Defterim has fewer than 5 saved words */}
+      {/* 3. Single Unified Empty State when Kelime Defterim has fewer than the mode's minimum saved words (5 for Classic, 30 for 60s Time Attack) */}
       {isFavoritesInsufficient && (
         <div className="p-8 text-center rounded-3xl bg-[#ffffff] dark:bg-[#1e293b] border border-dashed border-[#fecdd3] dark:border-[#334155] space-y-4 animate-in fade-in duration-300">
-          <div className="w-16 h-16 mx-auto rounded-3xl bg-[#fff1f2] dark:bg-[#4c0519] border border-[#fecdd3] dark:border-[#881337] flex items-center justify-center text-[#f43f5e]">
-            <BookOpen width={32} height={32} fill="none" stroke="#f43f5e" className="w-8 h-8" />
+          <div className="w-16 h-16 mx-auto rounded-3xl bg-[#fff1f2] dark:bg-[#4c0519] border border-[#fecdd3] dark:border-[#9f1239] flex items-center justify-center text-[#e11d48]">
+            <Heart width={32} height={32} fill="#fda4af" stroke="#e11d48" className="w-8 h-8" />
           </div>
           <div className="space-y-3 max-w-md mx-auto">
             <h3 className="text-base font-bold text-[#0f172a] dark:text-[#f8fafc] leading-snug">
-              Kelime Defterim ile eşleştirme oynamak için önce sözlükten en az 5 kelime ekleyin. (Mevcut: {savedWords.length} / 5)
+              {gameMode === 'time_attack'
+                ? `60 saniye yarış oyununu Kelime Defterim ile oynamak için önce sözlükten en az ${requiredFavoritesCount} kelime ekleyin. (Mevcut: ${savedWords.length} / ${requiredFavoritesCount})`
+                : `Kelime Defterim ile eşleştirme oynamak için önce sözlükten en az ${requiredFavoritesCount} kelime ekleyin. (Mevcut: ${savedWords.length} / ${requiredFavoritesCount})`}
             </h3>
-            {/* Progress bar towards 5 words */}
+            {/* Progress bar towards required word count */}
             <div className="w-48 max-w-full mx-auto bg-[#f1f5f9] dark:bg-[#0f172a] rounded-full h-2.5 overflow-hidden">
               <div
-                className="bg-[#f43f5e] h-full rounded-full transition-all duration-300"
-                style={{ width: `${Math.min(100, (savedWords.length / 5) * 100)}%` }}
+                className="bg-[#e11d48] h-full rounded-full transition-all duration-300"
+                style={{ width: `${Math.min(100, (savedWords.length / requiredFavoritesCount) * 100)}%` }}
               />
             </div>
             <p className="text-xs text-[#475569] dark:text-[#94a3b8]">
@@ -1000,14 +1011,14 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
               gameMode === 'time_attack'
                 ? 'bg-[#fffbeb] dark:bg-[#451a03] text-[#f59e0b] border-[#fde68a] dark:border-[#92400e]'
                 : deckFilter === 'favorites'
-                ? 'bg-[#fff1f2] dark:bg-[#4c0519] text-[#f43f5e] border-[#fecdd3] dark:border-[#881337]'
+                ? 'bg-[#fff1f2] dark:bg-[#4c0519] text-[#e11d48] border-[#fecdd3] dark:border-[#9f1239]'
                 : 'bg-[#ecfdf5] dark:bg-[#064e3b] text-[#16a34a] dark:text-[#34d399] border-[#a7f3d0] dark:border-[#059669]'
             }`}
           >
             {gameMode === 'time_attack' ? (
               <Hourglass width={32} height={32} fill="none" stroke="#f59e0b" className="w-8 h-8" />
             ) : deckFilter === 'favorites' ? (
-              <BookOpen width={32} height={32} fill="none" stroke="#f43f5e" className="w-8 h-8" />
+              <Heart width={32} height={32} fill="#f43f5e" stroke="#e11d48" className="w-8 h-8" />
             ) : (
               <Zap width={32} height={32} fill="none" stroke="#16a34a" className="w-8 h-8" />
             )}
@@ -1018,7 +1029,7 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
               {gameMode === 'time_attack'
                 ? '60 Saniye Zamana Karşı Yarış ⏱️'
                 : deckFilter === 'favorites'
-                ? 'Kelime Defterim: Akıllı Tekrar 📖'
+                ? 'Kelime Defterim: Akıllı Tekrar'
                 : 'Kelime Eşleştirme Oyunu'}
             </h2>
             <p className="text-sm text-[#475569] dark:text-[#94a3b8] max-w-md mx-auto leading-relaxed">
@@ -1034,8 +1045,8 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
 
           {deckFilter === 'favorites' && (
             <div className="flex flex-wrap items-center justify-center gap-2">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#fff1f2] dark:bg-[#4c0519] border border-[#fecdd3] dark:border-[#881337] text-xs font-bold text-[#be123c] dark:text-[#fda4af] font-mono">
-                <Heart width={14} height={14} fill="#f43f5e" stroke="#f43f5e" className="w-3.5 h-3.5" />
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#fff1f2] dark:bg-[#4c0519] border border-[#fecdd3] dark:border-[#9f1239] text-xs font-bold text-[#be123c] dark:text-[#fda4af] font-mono">
+                <Heart width={14} height={14} fill="#f43f5e" stroke="#e11d48" className="w-3.5 h-3.5" />
                 <span>{savedWords.length} Kayıtlı Kelime</span>
               </span>
               {savedWords.filter((w) => (notebookMistakes[w.id] || 0) > 0).length > 0 && (
@@ -1503,7 +1514,7 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
             {mistakesCount > 0 && roundMistakenWords.length > 0 && (
               <div className="p-3 rounded-2xl bg-[#fff1f2] dark:bg-[#0f172a] border border-[#fecdd3] dark:border-[#334155] text-left space-y-2">
                 <span className="text-[11px] font-bold text-[#be123c] dark:text-[#fda4af] flex items-center gap-1.5">
-                  <Heart width={13} height={13} fill="#f43f5e" stroke="#f43f5e" className="w-3.5 h-3.5 shrink-0" />
+                  <Heart width={13} height={13} fill="#f43f5e" stroke="#e11d48" className="w-3.5 h-3.5 shrink-0" />
                   <span>Zorlandığın Kelimeler:</span>
                 </span>
                 <div className="flex flex-wrap gap-1.5">

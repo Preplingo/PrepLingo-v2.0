@@ -185,7 +185,7 @@ export const AboutModal: React.FC<AboutModalProps> = ({
 
             <div className="p-3.5 rounded-2xl bg-[#f8fafc] dark:bg-[#0f172a] border border-[#e2e8f0] dark:border-[#334155] space-y-1">
               <div className="flex items-center gap-2 font-bold text-[#0f172a] dark:text-[#f8fafc] text-xs">
-                <Heart width={16} height={16} stroke="#f43f5e" fill="#f43f5e" className="w-4 h-4 text-[#f43f5e] shrink-0" />
+                <Heart width={16} height={16} stroke="#e11d48" fill="#f43f5e" className="w-4 h-4 text-[#e11d48] shrink-0" />
                 <span>Kişisel Kelime Defterim</span>
               </div>
               <p className="text-xs text-[#475569] dark:text-[#94a3b8] leading-relaxed">

@@ -187,7 +187,7 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
                       width={14}
                       height={14}
                       fill={isActive ? '#ffffff' : '#f43f5e'}
-                      stroke={isActive ? '#ffffff' : '#f43f5e'}
+                      stroke={isActive ? '#ffffff' : '#e11d48'}
                       className="w-3.5 h-3.5 shrink-0"
                     />
                   )}
@@ -302,15 +302,20 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
                         e.stopPropagation();
                         onToggleFavorite(currentWord.id);
                       }}
-                      className="p-2 rounded-xl text-[#94a3b8] hover:text-[#f43f5e] hover:bg-[#fff1f2] dark:hover:bg-[#4c0519] transition-transform active:scale-125 cursor-pointer"
-                      title={currentWord.isFavorite ? 'Kelime defterinden çıkar' : 'Kelime defterine kaydet'}
+                      className={`p-2 rounded-xl border transition-all active:scale-110 cursor-pointer ${
+                        currentWord.isFavorite
+                          ? 'bg-[#fff1f2] dark:bg-[#4c0519] border-[#fecdd3] dark:border-[#9f1239] text-[#e11d48] dark:text-[#fb7185]'
+                          : 'border-transparent text-[#64748B] dark:text-[#94A3B8] hover:text-[#e11d48] hover:bg-[#fff1f2] dark:hover:bg-[#4c0519]/40'
+                      }`}
+                      title={currentWord.isFavorite ? 'Defterimden Çıkar' : 'Deftere Ekle'}
+                      aria-label={currentWord.isFavorite ? 'Defterimden Çıkar' : 'Deftere Ekle'}
                     >
                       <Heart
                         width={20}
                         height={20}
-                        fill={currentWord.isFavorite ? '#f43f5e' : 'none'}
-                        stroke={currentWord.isFavorite ? '#f43f5e' : '#94a3b8'}
-                        className="w-5 h-5 transition-colors"
+                        fill={currentWord.isFavorite ? '#e11d48' : 'none'}
+                        stroke={currentWord.isFavorite ? '#e11d48' : '#64748B'}
+                        className={`w-5 h-5 transition-colors ${currentWord.isFavorite ? '' : 'dark:stroke-current'}`}
                       />
                     </button>
                   </div>
@@ -371,15 +376,20 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
                         e.stopPropagation();
                         onToggleFavorite(currentWord.id);
                       }}
-                      className="p-1.5 rounded-lg text-[#94a3b8] hover:text-[#f43f5e] transition-transform active:scale-125 cursor-pointer"
-                      title={currentWord.isFavorite ? 'Kelime defterinden çıkar' : 'Kelime defterine kaydet'}
+                      className={`p-1.5 rounded-lg border transition-all active:scale-110 cursor-pointer ${
+                        currentWord.isFavorite
+                          ? 'bg-[#fff1f2] dark:bg-[#4c0519] border-[#fecdd3] dark:border-[#9f1239] text-[#e11d48] dark:text-[#fb7185]'
+                          : 'border-transparent text-[#64748B] dark:text-[#94A3B8] hover:text-[#e11d48]'
+                      }`}
+                      title={currentWord.isFavorite ? 'Defterimden Çıkar' : 'Deftere Ekle'}
+                      aria-label={currentWord.isFavorite ? 'Defterimden Çıkar' : 'Deftere Ekle'}
                     >
                       <Heart
                         width={16}
                         height={16}
-                        fill={currentWord.isFavorite ? '#f43f5e' : 'none'}
-                        stroke={currentWord.isFavorite ? '#f43f5e' : '#94a3b8'}
-                        className="w-4 h-4 transition-colors"
+                        fill={currentWord.isFavorite ? '#e11d48' : 'none'}
+                        stroke={currentWord.isFavorite ? '#e11d48' : '#64748B'}
+                        className={`w-4 h-4 transition-colors ${currentWord.isFavorite ? '' : 'dark:stroke-current'}`}
                       />
                     </button>
                   </div>

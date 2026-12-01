@@ -199,7 +199,7 @@ export const FavoritesView: React.FC<FavoritesViewProps> = ({
             width={16}
             height={16}
             fill={subTab === 'saved' ? '#ffffff' : 'none'}
-            stroke={subTab === 'saved' ? '#ffffff' : '#f43f5e'}
+            stroke={subTab === 'saved' ? '#ffffff' : '#e11d48'}
             className="w-4 h-4 shrink-0"
           />
           <span className="truncate">Kayıtlı Kelimelerim</span>
@@ -257,21 +257,21 @@ export const FavoritesView: React.FC<FavoritesViewProps> = ({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="space-y-1">
             <div className="flex items-center gap-2.5">
-              <div className="w-10 h-10 rounded-2xl bg-[#ffe4e6] dark:bg-[#881337] flex items-center justify-center text-[#f43f5e]">
-                <Heart width={20} height={20} fill="#f43f5e" stroke="#f43f5e" className="w-5 h-5" />
+              <div className="w-10 h-10 rounded-2xl bg-[#fff1f2] dark:bg-[#4c0519] border border-[#fecdd3] dark:border-[#9f1239] flex items-center justify-center text-[#e11d48]">
+                <Heart width={20} height={20} fill="#f43f5e" stroke="#e11d48" className="w-5 h-5" />
               </div>
               <h2 className="text-xl sm:text-2xl font-bold font-['Outfit'] text-[#0f172a] dark:text-[#f8fafc] tracking-tight">
                 Kelime Defterim
               </h2>
             </div>
             <p className="text-xs sm:text-sm text-[#475569] dark:text-[#94a3b8]">
-              Sınav öncesi odaklanmak istediğiniz favori kelimeleriniz ve notlarınız.
+              Sınav öncesi odaklanmak istediğiniz kayıtlı kelimeleriniz ve notlarınız.
             </p>
           </div>
 
           {/* Counter Badge */}
           <div className="self-start sm:self-auto px-4 py-2 rounded-2xl bg-[#fff1f2] dark:bg-[#0f172a] border border-[#fecdd3] dark:border-[#334155] shadow-2xs flex items-center gap-2">
-            <Heart width={16} height={16} fill="#f43f5e" stroke="#f43f5e" className="w-4 h-4 animate-pulse" />
+            <Heart width={16} height={16} fill="#f43f5e" stroke="#e11d48" className="w-4 h-4" />
             <span className="text-xs sm:text-sm font-bold text-[#0f172a] dark:text-[#f8fafc] font-mono">
               {favoriteWords.length} Kelime Kaydedildi
             </span>
@@ -323,8 +323,8 @@ export const FavoritesView: React.FC<FavoritesViewProps> = ({
       {/* Empty State */}
       {favoriteWords.length === 0 ? (
         <div className="p-8 sm:p-12 text-center rounded-3xl bg-[#ffffff] dark:bg-[#1e293b] border border-dashed border-[#cbd5e1] dark:border-[#334155] space-y-4">
-          <div className="w-16 h-16 mx-auto rounded-3xl bg-[#fff1f2] dark:bg-[#4c0519] border border-[#fecdd3] dark:border-[#881337] flex items-center justify-center text-[#f43f5e]">
-            <Heart width={32} height={32} fill="#fda4af" stroke="#f43f5e" className="w-8 h-8" />
+          <div className="w-16 h-16 mx-auto rounded-3xl bg-[#fff1f2] dark:bg-[#4c0519] border border-[#fecdd3] dark:border-[#9f1239] flex items-center justify-center text-[#e11d48]">
+            <Heart width={32} height={32} fill="#fda4af" stroke="#e11d48" className="w-8 h-8" />
           </div>
           <div className="space-y-1.5 max-w-md mx-auto">
             <h3 className="text-base sm:text-lg font-bold font-['Outfit'] text-[#0f172a] dark:text-[#f8fafc]">
@@ -488,15 +488,15 @@ export const FavoritesView: React.FC<FavoritesViewProps> = ({
                     )}
                   </div>
 
-                  {/* Heart Icon Button with pop animation */}
+                  {/* Heart (Defterim) Remove Button */}
                   <button
                     type="button"
                     onClick={() => onToggleFavorite(item.id)}
-                    className="p-2 rounded-xl text-[#f43f5e] hover:bg-[#fff1f2] dark:hover:bg-[#4c0519] transition-transform active:scale-125 cursor-pointer"
-                    title="Kelime defterinden çıkar"
-                    aria-label="Kelime defterinden çıkar"
+                    className="p-2 rounded-xl bg-[#fff1f2] dark:bg-[#4c0519] border border-[#fecdd3] dark:border-[#9f1239] text-[#e11d48] dark:text-[#fb7185] hover:bg-[#ffe4e6] dark:hover:bg-[#881337] transition-all active:scale-110 cursor-pointer shrink-0"
+                    title="Defterimden Çıkar"
+                    aria-label="Defterimden Çıkar"
                   >
-                    <Heart width={20} height={20} fill="#f43f5e" stroke="#f43f5e" className="w-5 h-5" />
+                    <Heart width={20} height={20} fill="#e11d48" stroke="#e11d48" className="w-5 h-5" />
                   </button>
                 </div>
 

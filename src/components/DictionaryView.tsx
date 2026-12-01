@@ -1017,20 +1017,24 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
                         />
                       </div>
 
-                      {/* Heart Favorite Icon */}
+                      {/* Heart (Defterim) Save Button */}
                       <button
                         type="button"
                         onClick={() => onToggleFavorite(item.id, item)}
-                        className="p-2 rounded-xl text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-transform active:scale-125 cursor-pointer"
-                        title={item.isFavorite ? 'Kelime defterinden çıkar' : 'Kelime defterine ekle'}
-                        aria-label={item.isFavorite ? 'Kelime defterinden çıkar' : 'Kelime defterine ekle'}
+                        className={`p-2 rounded-xl border transition-all active:scale-110 cursor-pointer shrink-0 ${
+                          item.isFavorite
+                            ? 'bg-[#fff1f2] dark:bg-[#4c0519] border-[#fecdd3] dark:border-[#9f1239] text-[#e11d48] dark:text-[#fb7185]'
+                            : 'border-transparent text-[#64748B] dark:text-[#94A3B8] hover:text-[#e11d48] dark:hover:text-[#fb7185] hover:bg-[#fff1f2] dark:hover:bg-[#4c0519]/40'
+                        }`}
+                        title={item.isFavorite ? 'Defterimden Çıkar' : 'Deftere Ekle'}
+                        aria-label={item.isFavorite ? 'Defterimden Çıkar' : 'Deftere Ekle'}
                       >
                         <Heart
                           width={20}
                           height={20}
-                          fill={item.isFavorite ? '#f43f5e' : 'none'}
-                          stroke={item.isFavorite ? '#f43f5e' : '#94a3b8'}
-                          className="w-5 h-5 transition-colors"
+                          fill={item.isFavorite ? '#e11d48' : 'none'}
+                          stroke={item.isFavorite ? '#e11d48' : '#64748B'}
+                          className={`w-5 h-5 transition-colors ${item.isFavorite ? '' : 'dark:stroke-current'}`}
                         />
                       </button>
                     </div>
@@ -1783,20 +1787,24 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
                     )}
                   </div>
 
-                  {/* Heart Favorite Button */}
+                  {/* Heart (Defterim) Save Button */}
                   <button
                     type="button"
                     onClick={() => onToggleFavorite(item.id, item)}
-                    className="p-2 rounded-xl text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-transform active:scale-125 cursor-pointer"
-                    title={item.isFavorite ? 'Kelime defterinden çıkar' : 'Kelime defterine ekle'}
-                    aria-label={item.isFavorite ? 'Kelime defterinden çıkar' : 'Kelime defterine ekle'}
+                    className={`p-2 rounded-xl border transition-all active:scale-110 cursor-pointer shrink-0 ${
+                      item.isFavorite
+                        ? 'bg-[#fff1f2] dark:bg-[#4c0519] border-[#fecdd3] dark:border-[#9f1239] text-[#e11d48] dark:text-[#fb7185]'
+                        : 'border-transparent text-[#64748B] dark:text-[#94A3B8] hover:text-[#e11d48] dark:hover:text-[#fb7185] hover:bg-[#fff1f2] dark:hover:bg-[#4c0519]/40'
+                    }`}
+                    title={item.isFavorite ? 'Defterimden Çıkar' : 'Deftere Ekle'}
+                    aria-label={item.isFavorite ? 'Defterimden Çıkar' : 'Deftere Ekle'}
                   >
                     <Heart
                       width={20}
                       height={20}
-                      fill={item.isFavorite ? '#f43f5e' : 'none'}
-                      stroke={item.isFavorite ? '#f43f5e' : '#94a3b8'}
-                      className="w-5 h-5 transition-colors"
+                      fill={item.isFavorite ? '#e11d48' : 'none'}
+                      stroke={item.isFavorite ? '#e11d48' : '#64748B'}
+                      className={`w-5 h-5 transition-colors ${item.isFavorite ? '' : 'dark:stroke-current'}`}
                     />
                   </button>
                 </div>
