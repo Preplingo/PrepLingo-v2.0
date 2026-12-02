@@ -15,7 +15,7 @@ import {
 import { WordEntry, PartOfSpeech, CefrLevel, WordStatus } from '../types';
 import { VerbConjugationBadge } from '../utils/verbConjugation';
 import { ProgressView } from './ProgressView';
-import { registerBackHandler } from '../utils/backButtonGuard';
+import { registerBackHandler, notifyOverlayOpened } from '../utils/backButtonGuard';
 
 interface FavoritesViewProps {
   words: WordEntry[];
@@ -55,6 +55,9 @@ export const FavoritesView: React.FC<FavoritesViewProps> = ({
 
   useEffect(() => {
     expandedCardIdRef.current = expandedCardId;
+    if (expandedCardId !== null) {
+      notifyOverlayOpened();
+    }
   }, [expandedCardId]);
 
   useEffect(() => {

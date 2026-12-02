@@ -23,7 +23,7 @@ import {
 import { WordEntry, CefrFilter, PosFilter, WordStatus } from '../types';
 import { fastMatchWord, getWordSearchIndex, normalizeForSearch } from '../utils/turkishSearch';
 import { speakText } from '../utils/textToSpeech';
-import { registerBackHandler } from '../utils/backButtonGuard';
+import { registerBackHandler, notifyOverlayOpened } from '../utils/backButtonGuard';
 import { getCefrBadgeClass, getPosBadgeClass, getPosTurkishLabel } from '../utils/themeBadges';
 import { VerbConjugationBadge } from '../utils/verbConjugation';
 import {
@@ -341,12 +341,17 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
   });
 
   useEffect(() => {
+    const isDropdownVisible = showSuggestions && suggestions.length > 0;
+    const hasSearchQuery = searchQuery.trim().length > 0;
     backStateRef.current = {
-      isDropdownVisible: showSuggestions && suggestions.length > 0,
+      isDropdownVisible,
       expandedCardId,
       expandedDirCardId,
-      hasSearchQuery: searchQuery.trim().length > 0,
+      hasSearchQuery,
     };
+    if (isDropdownVisible || expandedCardId !== null || expandedDirCardId !== null || hasSearchQuery) {
+      notifyOverlayOpened();
+    }
   }, [showSuggestions, suggestions.length, expandedCardId, expandedDirCardId, searchQuery]);
 
   useEffect(() => {

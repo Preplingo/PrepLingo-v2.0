@@ -1,5 +1,4 @@
 import React, { useEffect, useState, useRef } from 'react';
-import { ChevronRight } from 'lucide-react';
 import { AppLogo } from './AppLogo';
 
 interface SplashScreenProps {
@@ -10,49 +9,47 @@ interface SplashScreenProps {
 
 export const SplashScreen: React.FC<SplashScreenProps> = ({
   onComplete,
-  durationMs = 3000,
+  durationMs = 2000,
   darkMode = false,
 }) => {
   const [isExiting, setIsExiting] = useState(false);
   const [progress, setProgress] = useState(0);
   const hasFinishedRef = useRef(false);
+  const isExitingRef = useRef(false);
+  const onCompleteRef = useRef(onComplete);
+
+  useEffect(() => {
+    onCompleteRef.current = onComplete;
+  }, [onComplete]);
 
   useEffect(() => {
     const startTime = performance.now();
+    let animId = 0;
 
-    const frame = () => {
+    const frame = (now: number) => {
       if (hasFinishedRef.current) return;
-      const now = performance.now();
-      const elapsed = now - startTime;
+      const elapsed = Math.max(0, now - startTime);
       const rawPct = Math.min(100, (elapsed / durationMs) * 100);
       setProgress(rawPct);
 
-      if (elapsed >= durationMs - 250 && !isExiting) {
+      if (elapsed >= durationMs - 200 && !isExitingRef.current) {
+        isExitingRef.current = true;
         setIsExiting(true);
       }
 
       if (elapsed >= durationMs) {
         hasFinishedRef.current = true;
-        onComplete();
+        setProgress(100);
+        onCompleteRef.current();
         return;
       }
 
-      requestAnimationFrame(frame);
+      animId = requestAnimationFrame(frame);
     };
 
-    const animId = requestAnimationFrame(frame);
+    animId = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(animId);
-  }, [durationMs, onComplete, isExiting]);
-
-  const handleSkip = (e?: React.MouseEvent) => {
-    if (e) e.stopPropagation();
-    if (hasFinishedRef.current) return;
-    hasFinishedRef.current = true;
-    setIsExiting(true);
-    setTimeout(() => {
-      onComplete();
-    }, 150);
-  };
+  }, [durationMs]);
 
   const bgHex = darkMode ? '#0F172A' : '#E2F0D9';
   const surfaceHex = darkMode ? '#1E293B' : '#FFFFFF';
@@ -67,30 +64,10 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
       role="dialog"
       aria-label="PrepLingo Açılış Ekranı"
       style={{ backgroundColor: bgHex, color: textHex }}
-      className={`fixed inset-0 z-50 flex flex-col items-center justify-center select-none transition-transform duration-300 ease-out ${
+      className={`fixed inset-0 z-50 flex flex-col items-center justify-center select-none transition-transform duration-200 ease-out ${
         isExiting ? 'scale-95 pointer-events-none' : 'scale-100'
       }`}
     >
-      {/* Top-Right "Geç ›" (Skip) Button */}
-      <div className="absolute top-6 right-6 z-20">
-        <button
-          type="button"
-          onClick={handleSkip}
-          style={{ backgroundColor: surfaceHex, color: textHex, borderColor: borderHex }}
-          className="px-4 py-1.5 rounded-full active:scale-95 text-xs font-semibold border transition-colors flex items-center gap-1 cursor-pointer group"
-          title="Açılış ekranını geç"
-        >
-          <span>Geç</span>
-          <ChevronRight
-            width={14}
-            height={14}
-            fill="none"
-            stroke={accentHex}
-            className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform"
-          />
-        </button>
-      </div>
-
       {/* Main Branding Container */}
       <div className="preplingo-splash-fade relative z-10 flex flex-col items-center text-center px-6 max-w-md mx-auto">
         {/* Prominent Vector SVG Logo with Gentle Float */}
@@ -124,7 +101,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
           </p>
         </div>
 
-        {/* Smooth 0% to 100% Linear Loading Progress Bar */}
+        {/* Smooth 0% to 100% Linear Loading Progress Bar (synced to 2000ms) */}
         <div className="mt-8 w-56 space-y-2">
           <div
             style={{ backgroundColor: trackHex, borderColor: borderHex }}
@@ -132,7 +109,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
           >
             <div
               style={{ width: `${progress}%`, backgroundColor: accentHex }}
-              className="h-full rounded-full transition-all duration-75 ease-linear"
+              className="h-full rounded-full"
             />
           </div>
           <div
@@ -145,16 +122,6 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
             </span>
           </div>
         </div>
-
-        {/* Subtle Skip Hint */}
-        <button
-          type="button"
-          onClick={handleSkip}
-          style={{ color: secondaryTextHex }}
-          className="mt-5 text-[11px] font-semibold transition-colors cursor-pointer"
-        >
-          Beklemek istemiyorsanız dokunun
-        </button>
       </div>
     </div>
   );

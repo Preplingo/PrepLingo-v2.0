@@ -1,5 +1,5 @@
 import React from 'react';
-import { Moon, Sun, Plus, Info } from 'lucide-react';
+import { Moon, Sun, Plus, Info, ArrowLeft } from 'lucide-react';
 import { AppLogo } from './AppLogo';
 
 interface HeaderProps {
@@ -34,41 +34,66 @@ export const Header: React.FC<HeaderProps> = ({
       className="sticky top-0 z-30 w-full bg-[#FFFFFF] dark:bg-[#1E293B] border-b border-[#B4C6A6] dark:border-[#334155] transition-colors overflow-x-hidden"
     >
       <div className="max-w-6xl mx-auto px-2.5 sm:px-6 h-16 flex items-center justify-between gap-1.5 sm:gap-4">
-        {/* Brand & Wordmark (clicking returns to Dictionary when on another tab) */}
-        <button
-          type="button"
-          onClick={handleBrandClick}
-          aria-label={!isHome ? 'Sözlük ana sayfasına dön' : 'PrepLingo'}
-          title={!isHome ? 'Sözlük ana sayfasına dön' : undefined}
-          className={`flex items-center gap-2 min-w-0 text-left rounded-xl py-1 pr-1.5 -ml-1 pl-1 transition-all ${
-            !isHome
-              ? 'cursor-pointer hover:opacity-85 active:scale-[0.98]'
-              : 'cursor-default'
-          }`}
-        >
-          <div className="shrink-0">
-            <AppLogo size={32} />
-          </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5 sm:gap-2">
-              <div className="flex items-center gap-1.5 shrink-0">
-                <span className="font-['Outfit'] font-bold text-base sm:text-xl tracking-tight text-[#0E2F0E] dark:text-[#F8FAFC] shrink-0">
-                  PrepLingo
-                </span>
-                <span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] leading-none font-mono font-semibold tracking-tight text-[#0E2F0E] dark:text-[#94A3B8] bg-[#E2F0D9] dark:bg-[#0F172A] border border-[#B4C6A6] dark:border-[#334155] shrink-0 select-none">
-                  v2.0
+        {/* Left Side: Optional Back Arrow (←) on non-Sözlük tabs + Brand & Wordmark */}
+        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+          {!isHome && onNavigateHome && (
+            <button
+              type="button"
+              onClick={onNavigateHome}
+              style={{
+                backgroundColor: darkMode ? '#0F172A' : '#E2F0D9',
+                borderColor: darkMode ? '#334155' : '#B4C6A6',
+                color: darkMode ? '#F8FAFC' : '#0E2F0E',
+              }}
+              className="min-h-[34px] min-w-[34px] sm:min-h-[40px] sm:min-w-[40px] p-1.5 sm:p-2 rounded-xl border transition-all flex items-center justify-center shrink-0 cursor-pointer active:scale-95 hover:opacity-85"
+              title="Sözlük'e Dön"
+              aria-label="Sözlük sayfasına dön"
+            >
+              <ArrowLeft
+                width={18}
+                height={18}
+                fill="none"
+                stroke={darkMode ? '#F8FAFC' : '#0E2F0E'}
+                className="w-4 h-4 sm:w-5 sm:h-5"
+              />
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={handleBrandClick}
+            aria-label={!isHome ? 'Sözlük ana sayfasına dön' : 'PrepLingo'}
+            title={!isHome ? 'Sözlük ana sayfasına dön' : undefined}
+            className={`flex items-center gap-2 min-w-0 text-left rounded-xl py-1 pr-1.5 -ml-0.5 pl-0.5 transition-all ${
+              !isHome
+                ? 'cursor-pointer hover:opacity-85 active:scale-[0.98]'
+                : 'cursor-default'
+            }`}
+          >
+            <div className="shrink-0">
+              <AppLogo size={32} />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 sm:gap-2">
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span className="font-['Outfit'] font-bold text-base sm:text-xl tracking-tight text-[#0E2F0E] dark:text-[#F8FAFC] shrink-0">
+                    PrepLingo
+                  </span>
+                  <span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] leading-none font-mono font-semibold tracking-tight text-[#0E2F0E] dark:text-[#94A3B8] bg-[#E2F0D9] dark:bg-[#0F172A] border border-[#B4C6A6] dark:border-[#334155] shrink-0 select-none">
+                    v2.0
+                  </span>
+                </div>
+                {/* Subtitle badge: hidden on mobile, visible on sm and up */}
+                <span className="hidden sm:inline-block text-[11px] font-semibold uppercase tracking-wider text-[#0E2F0E] dark:text-[#FFFFFF] bg-[#C8E6C9] dark:bg-[#059669] px-2.5 py-0.5 rounded-full border border-[#81C784] dark:border-[#10B981] shrink-0">
+                  AKADEMİK &amp; GENEL SÖZLÜK
                 </span>
               </div>
-              {/* Subtitle badge: hidden on mobile, visible on sm and up */}
-              <span className="hidden sm:inline-block text-[11px] font-semibold uppercase tracking-wider text-[#0E2F0E] dark:text-[#FFFFFF] bg-[#C8E6C9] dark:bg-[#059669] px-2.5 py-0.5 rounded-full border border-[#81C784] dark:border-[#10B981] shrink-0">
-                AKADEMİK &amp; GENEL SÖZLÜK
-              </span>
+              <p className="text-xs text-[#2D4A2D] dark:text-[#94A3B8] hidden md:block truncate">
+                Üniversite Hazırlık, YDS/IELTS/TOEFL ve Tüm İngilizce Öğrenenler İçin Sözlük &amp; Çalışma Platformu
+              </p>
             </div>
-            <p className="text-xs text-[#2D4A2D] dark:text-[#94A3B8] hidden md:block truncate">
-              Üniversite Hazırlık, YDS/IELTS/TOEFL ve Tüm İngilizce Öğrenenler İçin Sözlük &amp; Çalışma Platformu
-            </p>
-          </div>
-        </button>
+          </button>
+        </div>
 
         {/* Right-Side Action Controls: Kelime Ekle, Bilgi, and Gece/Gündüz Modu */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">

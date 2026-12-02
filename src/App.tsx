@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { WordEntry, ActiveTab, WordStatus } from './types';
-import { runBackHandlers } from './utils/backButtonGuard';
+import { runBackHandlers, subscribeOverlayOpened } from './utils/backButtonGuard';
 import { INITIAL_WORDS, deduplicateWordEntries } from './data/initialWords';
 import { Header } from './components/Header';
 import { BottomNav } from './components/BottomNav';
@@ -205,14 +205,13 @@ export default function App() {
   const [isAboutOpen, setIsAboutOpen] = useState(false);
   const [practiceWordId, setPracticeWordId] = useState<string | undefined>(undefined);
 
-  // 3-Layer Back Button Guard (Android Chrome History Manipulation Intervention compliant)
+  // Single centralized Back Button Guard (App.tsx only)
   const [showExitToast, setShowExitToast] = useState(false);
   const activeTabRef = useRef<ActiveTab>(activeTab);
   const isAddWordOpenRef = useRef<boolean>(isAddWordOpen);
   const isAboutOpenRef = useRef<boolean>(isAboutOpen);
-  const guardArmedRef = useRef<boolean>(false);
-  const exitConfirmRef = useRef<boolean>(false);
-  const isExitingRef = useRef<boolean>(false);
+  const isGuardArmedRef = useRef<boolean>(false);
+  const canExitRef = useRef<boolean>(false);
   const exitTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -227,51 +226,62 @@ export default function App() {
     isAboutOpenRef.current = isAboutOpen;
   }, [isAboutOpen]);
 
-  const clearExitConfirm = useCallback(() => {
+  const clearExitToast = useCallback(() => {
     if (exitTimerRef.current !== null) {
       window.clearTimeout(exitTimerRef.current);
       exitTimerRef.current = null;
     }
-    exitConfirmRef.current = false;
+    canExitRef.current = false;
     setShowExitToast(false);
   }, []);
 
-  const rearmGuard = useCallback(() => {
+  const armGuard = useCallback(() => {
     if (typeof window === 'undefined') return;
+    if (isGuardArmedRef.current) return;
     try {
-      window.history.pushState({ preplingoGuard: true }, '', window.location.href);
-      guardArmedRef.current = true;
+      window.history.pushState({ appGuard: Date.now() }, '', window.location.href);
+      isGuardArmedRef.current = true;
     } catch {
       // Ignore History API restrictions in sandboxed environments
     }
   }, []);
 
-  // Cancel any pending exit confirmation if user switches tabs or opens a modal
+  // Arm guard when navigating away from Sözlük or opening a modal
   useEffect(() => {
-    if (exitConfirmRef.current && (activeTab !== 'dictionary' || isAboutOpen || isAddWordOpen)) {
-      clearExitConfirm();
+    if (activeTab !== 'dictionary' || isAboutOpen || isAddWordOpen) {
+      if (canExitRef.current) {
+        clearExitToast();
+      }
+      if (!isGuardArmedRef.current) {
+        armGuard();
+      }
     }
-  }, [activeTab, isAboutOpen, isAddWordOpen, clearExitConfirm]);
+  }, [activeTab, isAboutOpen, isAddWordOpen, armGuard, clearExitToast]);
 
+  // Also arm guard if a child component opens a word detail card or autocomplete pop-up
+  useEffect(() => {
+    return subscribeOverlayOpened(() => {
+      if (canExitRef.current) {
+        clearExitToast();
+      }
+      if (!isGuardArmedRef.current) {
+        armGuard();
+      }
+    });
+  }, [armGuard, clearExitToast]);
+
+  // Document-level pointerdown guard lock + single window popstate listener
   useEffect(() => {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
 
-    // 1. User-gesture-backed guard lock (click / touchend) so Mobile Chrome never skips the guard entry
-    const handleUserInteraction = () => {
-      if (guardArmedRef.current || isExitingRef.current) return;
-      rearmGuard();
+    const handlePointerDown = () => {
+      if (isGuardArmedRef.current === false) {
+        armGuard();
+      }
     };
 
-    document.addEventListener('click', handleUserInteraction, { capture: true, passive: true });
-    document.addEventListener('touchend', handleUserInteraction, { capture: true, passive: true });
-
-    // 2. 3-Layer Back Button (popstate) handler
     const handlePopState = () => {
-      if (isExitingRef.current) {
-        return;
-      }
-
-      // Layer 1: Close any open modal, Info window, word detail card, or live search pop-up
+      // a) Close any open modal, Info (i) window, word detail card, or live autocomplete pop-up
       let hadOpenOverlay = false;
       if (isAboutOpenRef.current) {
         setIsAboutOpen(false);
@@ -286,24 +296,24 @@ export default function App() {
       }
 
       if (hadOpenOverlay) {
-        clearExitConfirm();
-        rearmGuard();
+        clearExitToast();
+        isGuardArmedRef.current = false;
         return;
       }
 
-      // Layer 2: If on any tab other than Sözlük (Kartlar, Defterim, Oyun, Alıştırmalar), return to Sözlük
+      // b) No open overlay and active tab is not Sözlük -> switch to Sözlük
       if (activeTabRef.current !== 'dictionary') {
-        clearExitConfirm();
+        clearExitToast();
         setActiveTab('dictionary');
         window.scrollTo({ top: 0, behavior: 'smooth' });
-        rearmGuard();
+        isGuardArmedRef.current = false;
         return;
       }
 
-      // Layer 3: On Sözlük tab with no open overlays — double-press exit confirmation (2.5s window)
-      if (!exitConfirmRef.current) {
-        exitConfirmRef.current = true;
-        rearmGuard();
+      // c) Active tab is Sözlük and no open overlay
+      if (canExitRef.current === false) {
+        canExitRef.current = true;
+        isGuardArmedRef.current = false;
         setShowExitToast(true);
 
         if (exitTimerRef.current !== null) {
@@ -311,31 +321,27 @@ export default function App() {
         }
         exitTimerRef.current = window.setTimeout(() => {
           exitTimerRef.current = null;
-          exitConfirmRef.current = false;
+          canExitRef.current = false;
           setShowExitToast(false);
-        }, 2500);
+        }, 3000);
         return;
       }
 
-      // Second back press within 2.5s: allow native exit
-      clearExitConfirm();
-      guardArmedRef.current = false;
-      isExitingRef.current = true;
-      window.history.back();
+      // canExitRef.current === true -> do not block, allow exiting naturally
     };
 
+    document.addEventListener('pointerdown', handlePointerDown, { capture: true, passive: true });
     window.addEventListener('popstate', handlePopState);
 
     return () => {
-      document.removeEventListener('click', handleUserInteraction, { capture: true });
-      document.removeEventListener('touchend', handleUserInteraction, { capture: true });
+      document.removeEventListener('pointerdown', handlePointerDown, { capture: true });
       window.removeEventListener('popstate', handlePopState);
       if (exitTimerRef.current !== null) {
         window.clearTimeout(exitTimerRef.current);
         exitTimerRef.current = null;
       }
     };
-  }, [clearExitConfirm, rearmGuard]);
+  }, [armGuard, clearExitToast]);
 
   // Sync favorites to localStorage with O(1) set operations & full offline/online dictionary persistence
   const handleToggleFavorite = (id: string, fallbackEntry?: WordEntry) => {
@@ -610,8 +616,8 @@ export default function App() {
       }}
       className="min-h-screen overflow-x-hidden bg-[#E2F0D9] dark:bg-[#0F172A] text-[#0E2F0E] dark:text-[#F8FAFC] flex flex-col font-['Plus_Jakarta_Sans',sans-serif] transition-colors"
     >
-      {/* Animated Splash Screen on first load (3s) */}
-      {showSplash && <SplashScreen onComplete={handleSplashComplete} durationMs={3000} darkMode={darkMode} />}
+      {/* Animated Splash Screen on first load (2s) */}
+      {showSplash && <SplashScreen onComplete={handleSplashComplete} durationMs={2000} darkMode={darkMode} />}
 
       {/* Top Header */}
       <Header
@@ -714,13 +720,22 @@ export default function App() {
         }
       />
 
-      {/* Layer 3 Double-Back Exit Confirmation Toast (2.5s, right above BottomNav, topmost layer) */}
+      {/* Double-Back Exit Confirmation Toast (3s, fixed bottom 88px, z-index 999999) */}
       {showExitToast && (
         <div
           role="status"
           aria-live="polite"
-          style={{ backgroundColor: '#0F172A', color: '#FFFFFF', borderColor: '#334155' }}
-          className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[99999] w-[calc(100%-2rem)] max-w-sm px-4 py-3 rounded-2xl border shadow-2xl text-center text-xs sm:text-sm font-semibold tracking-tight pointer-events-none animate-in fade-in slide-in-from-bottom-2 duration-200"
+          style={{
+            position: 'fixed',
+            bottom: '88px',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 999999,
+            backgroundColor: '#000000',
+            color: '#FFFFFF',
+            borderColor: '#334155',
+          }}
+          className="w-[calc(100%-2rem)] max-w-sm px-4 py-3 rounded-2xl border shadow-2xl text-center text-xs sm:text-sm font-semibold tracking-tight pointer-events-none"
         >
           Çıkmak için geri tuşuna tekrar basın
         </div>
