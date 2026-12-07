@@ -46,9 +46,29 @@ jobs:
           chmod +x ./gradlew
           ./gradlew bundleRelease
 
+      - name: Sign and Verify Release AAB
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          trap 'rm -f release-keystore.jks' EXIT
+          echo "$KEYSTORE_BASE64" | tr -d '\n\r ' | base64 -d > release-keystore.jks
+          jarsigner -verbose \
+            -sigalg SHA256withRSA \
+            -digestalg SHA-256 \
+            -keystore release-keystore.jks \
+            -storepass "$KEYSTORE_PASSWORD" \
+            -keypass "$KEY_PASSWORD" \
+            android/app/build/outputs/bundle/release/app-release.aab \
+            "$KEY_ALIAS"
+          jarsigner -verify -verbose -certs android/app/build/outputs/bundle/release/app-release.aab
+          rm -f release-keystore.jks
+
       - name: Upload AAB Artifact
         uses: actions/upload-artifact@v4
         with:
           name: PrepLingo-release-aab
-          path: android/app/build/outputs/bundle/release/*.aab
+          path: android/app/build/outputs/bundle/release/app-release.aab
           if-no-files-found: error
