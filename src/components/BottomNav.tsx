@@ -8,7 +8,7 @@ interface BottomNavProps {
   favoritesCount?: number;
 }
 
-export const BottomNav: React.FC<BottomNavProps> = ({ activeTab, onTabChange, favoritesCount }) => {
+export const BottomNav: React.FC<BottomNavProps> = ({ activeTab, onTabChange, favoritesCount = 0 }) => {
   const tabs: {
     id: ActiveTab;
     label: string;
@@ -27,6 +27,8 @@ export const BottomNav: React.FC<BottomNavProps> = ({ activeTab, onTabChange, fa
     { id: 'exercises', label: 'Alıştırmalar', icon: FilePenLine },
   ];
 
+  const hasSavedWords = favoritesCount > 0;
+
   return (
     <nav
       aria-label="Alt Menü Gezintisi"
@@ -36,6 +38,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({ activeTab, onTabChange, fa
         {tabs.map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
+          const isFilledHeart = tab.id === 'favorites' && hasSavedWords;
 
           return (
             <button
@@ -55,23 +58,16 @@ export const BottomNav: React.FC<BottomNavProps> = ({ activeTab, onTabChange, fa
                 <Icon
                   width={20}
                   height={20}
-                  fill="none"
-                  stroke={isActive ? '#FFFFFF' : '#2D4A2D'}
+                  fill={isFilledHeart ? '#e11d48' : 'none'}
+                  stroke={isFilledHeart ? (isActive ? '#FFFFFF' : '#e11d48') : isActive ? '#FFFFFF' : '#2D4A2D'}
                   className={`w-5 h-5 transition-transform duration-150 ${
-                    isActive ? 'scale-105' : 'group-hover:scale-105 dark:stroke-[#94A3B8]'
+                    isActive
+                      ? 'scale-105'
+                      : isFilledHeart
+                        ? 'group-hover:scale-105'
+                        : 'group-hover:scale-105 dark:stroke-[#94A3B8]'
                   }`}
                 />
-                {tab.id === 'favorites' && typeof favoritesCount === 'number' && favoritesCount > 0 && (
-                  <span
-                    className={`absolute -top-1 -right-1 px-1.5 py-0.2 rounded-full text-[9px] font-bold font-mono tabular-nums border ${
-                      isActive
-                        ? 'bg-[#FFFFFF] text-[#2E7D32] dark:text-[#4F46E5] border-[#2E7D32] dark:border-[#3F51B5]'
-                        : 'bg-[#e11d48] text-[#FFFFFF] border-[#be123c]'
-                    }`}
-                  >
-                    {favoritesCount > 99 ? '99+' : favoritesCount}
-                  </span>
-                )}
               </div>
               <span
                 className={`text-[10px] sm:text-[11px] font-medium tracking-tight mt-0.5 whitespace-nowrap truncate max-w-full transition-colors ${

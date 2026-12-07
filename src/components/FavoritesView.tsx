@@ -31,7 +31,7 @@ interface FavoritesViewProps {
 }
 
 type FavoritesSubTab = 'saved' | 'progress';
-type FavPosFilter = 'all' | 'verb' | 'noun' | 'adj' | 'adv' | 'conjunction';
+type FavPosFilter = 'all' | 'verb' | 'noun' | 'adj' | 'adv';
 type FavSortOption = 'recent' | 'alphabetical';
 
 export const FavoritesView: React.FC<FavoritesViewProps> = ({
@@ -96,9 +96,6 @@ export const FavoritesView: React.FC<FavoritesViewProps> = ({
         }
         if (posFilter === 'adv') {
           return p === 'adverb' || p === 'adv' || t === 'adv' || posTokens.includes('zarf');
-        }
-        if (posFilter === 'conjunction') {
-          return p === 'conjunction' || t === 'conjunction' || posTokens.includes('bağlaç');
         }
         return true;
       });
@@ -189,7 +186,6 @@ export const FavoritesView: React.FC<FavoritesViewProps> = ({
     { id: 'noun', label: 'İsim' },
     { id: 'adj', label: 'Sıfat' },
     { id: 'adv', label: 'Zarf' },
-    { id: 'conjunction', label: 'Bağlaç' },
   ];
 
   const hasNewRecord = Boolean(newRecordFlags.classic || newRecordFlags.timeAttack);
@@ -222,13 +218,6 @@ export const FavoritesView: React.FC<FavoritesViewProps> = ({
             className="w-4 h-4 shrink-0"
           />
           <span className="truncate">Kayıtlı Kelimelerim</span>
-          <span
-            className={`font-mono tabular-nums text-[11px] font-bold ${
-              subTab === 'saved' ? 'text-[#dcfce7]' : 'text-[#64748b] dark:text-[#94a3b8]'
-            }`}
-          >
-            ({favoriteWords.length})
-          </span>
         </button>
 
         <button
@@ -286,14 +275,24 @@ export const FavoritesView: React.FC<FavoritesViewProps> = ({
             <p className="text-xs sm:text-sm text-[#475569] dark:text-[#94a3b8]">
               Sınav öncesi odaklanmak istediğiniz kayıtlı kelimeleriniz ve notlarınız.
             </p>
-          </div>
-
-          {/* Counter Badge */}
-          <div className="self-start sm:self-auto px-4 py-2 rounded-2xl bg-[#fff1f2] dark:bg-[#0f172a] border border-[#fecdd3] dark:border-[#334155] shadow-2xs flex items-center gap-2">
-            <Heart width={16} height={16} fill="#f43f5e" stroke="#e11d48" className="w-4 h-4" />
-            <span className="text-xs sm:text-sm font-bold text-[#0f172a] dark:text-[#f8fafc] font-mono">
-              {favoriteWords.length} Kelime Kaydedildi
-            </span>
+            <div className="pt-1.5">
+              <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl bg-[#fff1f2] dark:bg-[#0f172a] border border-[#fecdd3] dark:border-[#334155]">
+                <Heart
+                  width={15}
+                  height={15}
+                  fill={favoriteWords.length > 0 ? '#e11d48' : 'none'}
+                  stroke="#e11d48"
+                  className="w-3.5 h-3.5 shrink-0"
+                />
+                <span className="text-xs sm:text-sm font-semibold text-[#0f172a] dark:text-[#f8fafc]">
+                  Şu an defterinize kayıtlı{' '}
+                  <strong className="font-mono font-bold text-[#e11d48] dark:text-[#fb7185]">
+                    {favoriteWords.length}
+                  </strong>{' '}
+                  adet kelime vardır.
+                </span>
+              </div>
+            </div>
           </div>
         </div>
 

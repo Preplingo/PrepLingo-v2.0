@@ -11,6 +11,7 @@ import { GamesView } from './components/GamesView';
 import { ExercisesView } from './components/ExercisesView';
 import { AddWordModal } from './components/AddWordModal';
 import { AboutModal } from './components/AboutModal';
+import { WordOfTheDayModal } from './components/WordOfTheDayModal';
 import { SplashScreen } from './components/SplashScreen';
 import { OfflineIndicator } from './components/OfflineIndicator';
 
@@ -31,6 +32,15 @@ const STORAGE_KEY_TIME_ATTACK_BEST = 'preplingo_match_time_attack_best';
 const STORAGE_KEY_TIME_ATTACK_BEST_ALT = 'bestTimeAttackScore';
 const STORAGE_KEY_CLASSIC_BEST_TIME = 'preplingo_match_classic_best_time';
 const STORAGE_KEY_NEW_RECORDS = 'preplingo_new_record_flags_v1';
+const STORAGE_KEY_WOTD_DATE = 'preplingo_wotd_date';
+
+function getLocalTodayDateString(): string {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
 
 export interface NewRecordFlags {
   classic: boolean;
@@ -203,6 +213,9 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('dictionary');
   const [isAddWordOpen, setIsAddWordOpen] = useState(false);
   const [isAboutOpen, setIsAboutOpen] = useState(false);
+  const [wotdWord, setWotdWord] = useState<WordEntry | null>(null);
+  const [isWotdOpen, setIsWotdOpen] = useState(false);
+  const wotdCheckedRef = useRef<boolean>(false);
   const [practiceWordId, setPracticeWordId] = useState<string | undefined>(undefined);
 
   // Single centralized Back Button Guard (App.tsx only)
@@ -210,6 +223,7 @@ export default function App() {
   const activeTabRef = useRef<ActiveTab>(activeTab);
   const isAddWordOpenRef = useRef<boolean>(isAddWordOpen);
   const isAboutOpenRef = useRef<boolean>(isAboutOpen);
+  const isWotdOpenRef = useRef<boolean>(isWotdOpen);
   const isGuardArmedRef = useRef<boolean>(false);
   const canExitRef = useRef<boolean>(false);
   const exitTimerRef = useRef<number | null>(null);
@@ -225,6 +239,48 @@ export default function App() {
   useEffect(() => {
     isAboutOpenRef.current = isAboutOpen;
   }, [isAboutOpen]);
+
+  useEffect(() => {
+    isWotdOpenRef.current = isWotdOpen;
+  }, [isWotdOpen]);
+
+  // Show "Günün Kelimesi" once per day immediately after the 2s Splash Screen finishes
+  useEffect(() => {
+    if (showSplash || wotdCheckedRef.current) return;
+    if (typeof window === 'undefined') return;
+    wotdCheckedRef.current = true;
+
+    try {
+      const today = getLocalTodayDateString();
+      const lastShownDate = localStorage.getItem(STORAGE_KEY_WOTD_DATE);
+      if (lastShownDate === today) return;
+
+      // Pick exclusively from B1-B2 academic Prep Cards pool (preferring unsaved words)
+      const prepPool = words.filter(
+        (w) =>
+          !w.isOfflineDict &&
+          !w.id.startsWith('offline_') &&
+          !w.isOnlineDict &&
+          !w.id.startsWith('online_') &&
+          !w.isGeneralDict &&
+          (w.cefrLevel === 'B1' || w.cefrLevel === 'B2')
+      );
+      if (prepPool.length === 0) return;
+
+      const unsavedPrepPool = prepPool.filter((w) => !w.isFavorite);
+      const selectionPool = unsavedPrepPool.length > 0 ? unsavedPrepPool : prepPool;
+      const randomIndex = Math.floor(Math.random() * selectionPool.length);
+      const chosenWord = selectionPool[randomIndex];
+
+      if (chosenWord) {
+        setWotdWord(chosenWord);
+        setIsWotdOpen(true);
+        localStorage.setItem(STORAGE_KEY_WOTD_DATE, today);
+      }
+    } catch {
+      // Ignore storage errors in restricted browsing modes
+    }
+  }, [showSplash, words]);
 
   const clearExitToast = useCallback(() => {
     if (exitTimerRef.current !== null) {
@@ -248,7 +304,7 @@ export default function App() {
 
   // Arm guard when navigating away from Sözlük or opening a modal
   useEffect(() => {
-    if (activeTab !== 'dictionary' || isAboutOpen || isAddWordOpen) {
+    if (activeTab !== 'dictionary' || isAboutOpen || isAddWordOpen || isWotdOpen) {
       if (canExitRef.current) {
         clearExitToast();
       }
@@ -256,7 +312,7 @@ export default function App() {
         armGuard();
       }
     }
-  }, [activeTab, isAboutOpen, isAddWordOpen, armGuard, clearExitToast]);
+  }, [activeTab, isAboutOpen, isAddWordOpen, isWotdOpen, armGuard, clearExitToast]);
 
   // Also arm guard if a child component opens a word detail card or autocomplete pop-up
   useEffect(() => {
@@ -281,8 +337,12 @@ export default function App() {
     };
 
     const handlePopState = () => {
-      // a) Close any open modal, Info (i) window, word detail card, or live autocomplete pop-up
+      // a) Close any open modal, Word of the Day, Info (i) window, word detail card, or live autocomplete pop-up
       let hadOpenOverlay = false;
+      if (isWotdOpenRef.current) {
+        setIsWotdOpen(false);
+        hadOpenOverlay = true;
+      }
       if (isAboutOpenRef.current) {
         setIsAboutOpen(false);
         hadOpenOverlay = true;
@@ -718,6 +778,14 @@ export default function App() {
               !w.id.startsWith('online_')
           ).length
         }
+      />
+
+      {/* Once-Daily Word of the Day Modal (after 2s Splash Screen) */}
+      <WordOfTheDayModal
+        isOpen={isWotdOpen}
+        word={wotdWord}
+        onAddToNotebook={(entry) => handleAddWordsToFavorites([entry.id], [entry])}
+        onClose={() => setIsWotdOpen(false)}
       />
 
       {/* Double-Back Exit Confirmation Toast (3s, fixed bottom 88px, z-index 999999) */}

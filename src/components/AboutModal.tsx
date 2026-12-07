@@ -11,6 +11,7 @@ import {
   Mail,
   Check,
   MessageSquareHeart,
+  AlertTriangle,
 } from 'lucide-react';
 import { AppLogo } from './AppLogo';
 import { INITIAL_WORDS } from '../data/initialWords';
@@ -268,6 +269,25 @@ export const AboutModal: React.FC<AboutModalProps> = ({
               ? `Toplam Benzersiz Kelime: ${formattedTotalCount} (${formattedPrepCount} Hazırlık Kartı + ${formattedOfflineCount} Çevrimdışı Sözlük)`
               : `Toplam Benzersiz Kelime: ${formattedPrepCount} Hazırlık Kartı · Çevrimdışı sözlük hazırlanıyor...`}
           </p>
+        </div>
+
+        {/* Important Note: Browser Local Storage Warning */}
+        <div className="p-3.5 sm:p-4 rounded-2xl bg-[#FFFBEB] dark:bg-[#451A03] border border-[#FCD34D] dark:border-[#B45309] flex items-start gap-2.5 text-left">
+          <AlertTriangle
+            width={18}
+            height={18}
+            stroke="currentColor"
+            fill="none"
+            className="w-4 h-4 sm:w-[18px] sm:h-[18px] text-[#D97706] dark:text-[#FBBF24] shrink-0 mt-0.5"
+          />
+          <div className="min-w-0 space-y-1">
+            <p className="text-xs font-bold text-[#451A03] dark:text-[#FEF3C7] leading-snug">
+              Önemli Not (Veri Saklama Hakkında)
+            </p>
+            <p className="text-[11px] sm:text-xs text-[#78350F] dark:text-[#FDE68A] leading-relaxed break-words">
+              PrepLingo Öğrenci Sürümü bağımsız bir APK dosyası değil, web tarayıcısı üzerinden çalışan web tabanlı bir uygulamadır. &apos;Defterim&apos; bölümüne kaydettiğiniz kelimeler ve çalışma verileriniz cihazınızın mevcut tarayıcı hafızasında saklanır. Tarayıcı geçmişini veya site verilerini temizlemeniz halinde &apos;Defterim&apos; listenizdeki kayıtlı kelimeler de sıfırlanacaktır.
+            </p>
+          </div>
         </div>
       </div>
     </div>
