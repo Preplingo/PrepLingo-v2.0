@@ -282,10 +282,10 @@ export const AboutModal: React.FC<AboutModalProps> = ({
           />
           <div className="min-w-0 space-y-1">
             <p className="text-xs font-bold text-[#451A03] dark:text-[#FEF3C7] leading-snug">
-              Önemli Not (Veri Saklama Hakkında)
+              Veri Saklama Hakkında
             </p>
             <p className="text-[11px] sm:text-xs text-[#78350F] dark:text-[#FDE68A] leading-relaxed break-words">
-              PrepLingo Öğrenci Sürümü bağımsız bir APK dosyası değil, web tarayıcısı üzerinden çalışan web tabanlı bir uygulamadır. &apos;Defterim&apos; bölümüne kaydettiğiniz kelimeler ve çalışma verileriniz cihazınızın mevcut tarayıcı hafızasında saklanır. Tarayıcı geçmişini veya site verilerini temizlemeniz halinde &apos;Defterim&apos; listenizdeki kayıtlı kelimeler de sıfırlanacaktır.
+              PrepLingo %100 çevrimdışı mimariyle çalışır. &apos;Defterim&apos; bölümüne kaydettiğiniz kelimeler ve çalışma verileriniz yalnızca cihazınızın yerel hafızasında saklanır; herhangi bir sunucuya gönderilmez. Uygulamayı cihazınızdan kaldırmadığınız sürece kayıtlı kelimeleriniz korunur.
             </p>
           </div>
         </div>
