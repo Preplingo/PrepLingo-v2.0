@@ -14,7 +14,7 @@ interface GamesViewProps {
   onTimeAttackComplete: (finalScore: number) => boolean;
   onNavigateToDictionary?: () => void;
   onNavigateToFlashcards?: () => void;
-  onAddWordsToFavorites?: (wordIds: string[]) => void;
+  onAddWordsToFavorites?: (wordIds: string[], fallbackEntries?: WordEntry[]) => void;
 }
 
 export const GamesView: React.FC<GamesViewProps> = ({

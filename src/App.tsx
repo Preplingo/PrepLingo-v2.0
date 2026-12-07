@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { Capacitor } from '@capacitor/core';
+import { App as CapacitorApp } from '@capacitor/app';
 import { WordEntry, ActiveTab, WordStatus } from './types';
 import { runBackHandlers, subscribeOverlayOpened } from './utils/backButtonGuard';
 import { INITIAL_WORDS, deduplicateWordEntries } from './data/initialWords';
@@ -291,8 +293,28 @@ export default function App() {
     setShowExitToast(false);
   }, []);
 
+  const closeOpenOverlays = useCallback((): boolean => {
+    let hadOpenOverlay = false;
+    if (isWotdOpenRef.current) {
+      setIsWotdOpen(false);
+      hadOpenOverlay = true;
+    }
+    if (isAboutOpenRef.current) {
+      setIsAboutOpen(false);
+      hadOpenOverlay = true;
+    }
+    if (isAddWordOpenRef.current) {
+      setIsAddWordOpen(false);
+      hadOpenOverlay = true;
+    }
+    if (runBackHandlers()) {
+      hadOpenOverlay = true;
+    }
+    return hadOpenOverlay;
+  }, []);
+
   const armGuard = useCallback(() => {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || Capacitor.isNativePlatform()) return;
     if (isGuardArmedRef.current) return;
     try {
       window.history.pushState({ appGuard: Date.now() }, '', window.location.href);
@@ -302,8 +324,73 @@ export default function App() {
     }
   }, []);
 
-  // Arm guard when navigating away from Sözlük or opening a modal
+  // Native Android Hardware Back Button Safety Valve (@capacitor/app)
   useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+
+    let isMounted = true;
+    let removeListener: (() => Promise<void>) | null = null;
+
+    CapacitorApp.addListener('backButton', () => {
+      // 1) If any modal, Word of the Day, Info (i), word detail card, or search pop-up is open -> close it first
+      if (closeOpenOverlays()) {
+        clearExitToast();
+        return;
+      }
+
+      // 2) If on a secondary tab -> return to Sözlük home screen
+      if (activeTabRef.current !== 'dictionary') {
+        clearExitToast();
+        setActiveTab('dictionary');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+
+      // 3) On home screen with no open modal -> 2s double-back exit confirmation with App.exitApp()
+      if (!canExitRef.current) {
+        canExitRef.current = true;
+        setShowExitToast(true);
+
+        if (exitTimerRef.current !== null) {
+          window.clearTimeout(exitTimerRef.current);
+        }
+        exitTimerRef.current = window.setTimeout(() => {
+          exitTimerRef.current = null;
+          canExitRef.current = false;
+          setShowExitToast(false);
+        }, 2000);
+        return;
+      }
+
+      clearExitToast();
+      CapacitorApp.exitApp();
+    })
+      .then((handle) => {
+        if (!isMounted) {
+          handle.remove();
+        } else {
+          removeListener = () => handle.remove();
+        }
+      })
+      .catch(() => {
+        // Ignore if plugin is unavailable
+      });
+
+    return () => {
+      isMounted = false;
+      if (removeListener) {
+        removeListener();
+      }
+      if (exitTimerRef.current !== null) {
+        window.clearTimeout(exitTimerRef.current);
+        exitTimerRef.current = null;
+      }
+    };
+  }, [clearExitToast, closeOpenOverlays]);
+
+  // Arm web history guard when navigating away from Sözlük or opening a modal (non-native browsers)
+  useEffect(() => {
+    if (Capacitor.isNativePlatform()) return;
     if (activeTab !== 'dictionary' || isAboutOpen || isAddWordOpen || isWotdOpen) {
       if (canExitRef.current) {
         clearExitToast();
@@ -314,8 +401,9 @@ export default function App() {
     }
   }, [activeTab, isAboutOpen, isAddWordOpen, isWotdOpen, armGuard, clearExitToast]);
 
-  // Also arm guard if a child component opens a word detail card or autocomplete pop-up
+  // Also arm web history guard if a child component opens a word detail card or autocomplete pop-up
   useEffect(() => {
+    if (Capacitor.isNativePlatform()) return;
     return subscribeOverlayOpened(() => {
       if (canExitRef.current) {
         clearExitToast();
@@ -326,9 +414,9 @@ export default function App() {
     });
   }, [armGuard, clearExitToast]);
 
-  // Document-level pointerdown guard lock + single window popstate listener
+  // Document-level pointerdown guard lock + single window popstate listener (web browsers only)
   useEffect(() => {
-    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    if (typeof window === 'undefined' || typeof document === 'undefined' || Capacitor.isNativePlatform()) return;
 
     const handlePointerDown = () => {
       if (isGuardArmedRef.current === false) {
@@ -338,24 +426,7 @@ export default function App() {
 
     const handlePopState = () => {
       // a) Close any open modal, Word of the Day, Info (i) window, word detail card, or live autocomplete pop-up
-      let hadOpenOverlay = false;
-      if (isWotdOpenRef.current) {
-        setIsWotdOpen(false);
-        hadOpenOverlay = true;
-      }
-      if (isAboutOpenRef.current) {
-        setIsAboutOpen(false);
-        hadOpenOverlay = true;
-      }
-      if (isAddWordOpenRef.current) {
-        setIsAddWordOpen(false);
-        hadOpenOverlay = true;
-      }
-      if (runBackHandlers()) {
-        hadOpenOverlay = true;
-      }
-
-      if (hadOpenOverlay) {
+      if (closeOpenOverlays()) {
         clearExitToast();
         isGuardArmedRef.current = false;
         return;
@@ -383,7 +454,7 @@ export default function App() {
           exitTimerRef.current = null;
           canExitRef.current = false;
           setShowExitToast(false);
-        }, 3000);
+        }, 2000);
         return;
       }
 
@@ -401,7 +472,7 @@ export default function App() {
         exitTimerRef.current = null;
       }
     };
-  }, [armGuard, clearExitToast]);
+  }, [armGuard, clearExitToast, closeOpenOverlays]);
 
   // Sync favorites to localStorage with O(1) set operations & full offline/online dictionary persistence
   const handleToggleFavorite = (id: string, fallbackEntry?: WordEntry) => {
@@ -788,7 +859,7 @@ export default function App() {
         onClose={() => setIsWotdOpen(false)}
       />
 
-      {/* Double-Back Exit Confirmation Toast (3s, fixed bottom 88px, z-index 999999) */}
+      {/* Double-Back Exit Confirmation Toast (2s, fixed bottom 88px, z-index 999999) */}
       {showExitToast && (
         <div
           role="status"
@@ -805,7 +876,7 @@ export default function App() {
           }}
           className="w-[calc(100%-2rem)] max-w-sm px-4 py-3 rounded-2xl border shadow-2xl text-center text-xs sm:text-sm font-semibold tracking-tight pointer-events-none"
         >
-          Çıkmak için geri tuşuna tekrar basın
+          Çıkmak için tekrar geri tuşuna basın
         </div>
       )}
 

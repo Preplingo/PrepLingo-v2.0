@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
   Zap,
   Timer,
@@ -38,7 +38,7 @@ interface SpeedMatchGameProps {
   onTimeAttackComplete?: (finalScore: number) => boolean;
   onNavigateToDictionary?: () => void;
   onNavigateToFlashcards?: () => void;
-  onAddWordsToFavorites?: (wordIds: string[]) => void;
+  onAddWordsToFavorites?: (wordIds: string[], fallbackEntries?: WordEntry[]) => void;
 }
 
 /**
@@ -170,8 +170,65 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
 
   // Track words that were part of any mismatch during the current round (across all decks)
   const [roundMistakenWords, setRoundMistakenWords] = useState<WordEntry[]>([]);
+  const [newlyAddedWordIds, setNewlyAddedWordIds] = useState<Set<string>>(new Set());
   const [notebookToast, setNotebookToast] = useState<string | null>(null);
   const currentWaveMistakenWordIds = useRef<Set<string>>(new Set());
+
+  // Fast lookup for words already saved in Defterim (state + localStorage safeguard)
+  const savedNotebookLookup = useMemo(() => {
+    const ids = new Set<string>();
+    const normalizedWords = new Set<string>();
+
+    words.forEach((w) => {
+      if (w.isFavorite) {
+        ids.add(w.id);
+        const norm = w.word.trim().toLowerCase();
+        if (norm) normalizedWords.add(norm);
+      }
+    });
+
+    if (typeof window !== 'undefined') {
+      try {
+        const rawFavs = localStorage.getItem('preplingo_favs_v2');
+        if (rawFavs) {
+          const parsed: unknown = JSON.parse(rawFavs);
+          if (Array.isArray(parsed)) {
+            parsed.forEach((id) => {
+              if (typeof id === 'string') ids.add(id);
+            });
+          }
+        }
+      } catch {
+        // ignore storage read errors
+      }
+    }
+
+    return { ids, normalizedWords };
+  }, [words]);
+
+  const isWordAlreadyInNotebook = useCallback(
+    (word: WordEntry): boolean => {
+      if (savedNotebookLookup.ids.has(word.id)) return true;
+      const norm = word.word.trim().toLowerCase();
+      return norm.length > 0 && savedNotebookLookup.normalizedWords.has(norm);
+    },
+    [savedNotebookLookup]
+  );
+
+  const handleAddSingleWordToNotebook = useCallback(
+    (word: WordEntry) => {
+      if (newlyAddedWordIds.has(word.id) || isWordAlreadyInNotebook(word)) return;
+      if (onAddWordsToFavorites) {
+        onAddWordsToFavorites([word.id], [word]);
+      }
+      setNewlyAddedWordIds((prev) => {
+        const next = new Set(prev);
+        next.add(word.id);
+        return next;
+      });
+    },
+    [newlyAddedWordIds, isWordAlreadyInNotebook, onAddWordsToFavorites]
+  );
 
   // Increment (+2) on mismatch or gently decrease (-1, min 0) on first-try correct match
   const updateNotebookMistake = useCallback((wordId: string, delta: number) => {
@@ -264,6 +321,7 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
 
       currentWaveMistakenWordIds.current.clear();
       setRoundMistakenWords([]);
+      setNewlyAddedWordIds(new Set());
 
       let chosenWords: WordEntry[] = [];
 
@@ -1523,6 +1581,62 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
                     %{accuracyPercentage}
                   </span>
                 </div>
+              </div>
+            )}
+
+            {/* End-of-Set Word List with Smart Defterim Status & Quick Save */}
+            {enTiles.length > 0 && (
+              <div className="p-3 rounded-2xl bg-[#f8fafc] dark:bg-[#0f172a] border border-[#e2e8f0] dark:border-[#334155] text-left space-y-2">
+                <div className="flex items-center justify-between gap-2 px-0.5">
+                  <span className="text-[11px] font-bold text-[#475569] dark:text-[#94a3b8] uppercase tracking-wider">
+                    Bu Setteki Kelimeler ({enTiles.length})
+                  </span>
+                </div>
+                <ul className="divide-y divide-[#e2e8f0] dark:divide-[#1e293b] rounded-xl bg-[#ffffff] dark:bg-[#1e293b] border border-[#e2e8f0] dark:border-[#334155] overflow-hidden">
+                  {enTiles.map((tile) => {
+                    const word = tile.wordObj;
+                    const trDisplay =
+                      (word.trMeaning || word.meaning || '').trim() || tile.text;
+                    const isJustAdded = newlyAddedWordIds.has(word.id);
+                    const isAlreadySaved = !isJustAdded && isWordAlreadyInNotebook(word);
+
+                    return (
+                      <li
+                        key={tile.pairId}
+                        className="flex items-center justify-between gap-2.5 px-2.5 py-2"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs sm:text-sm font-bold font-['Outfit'] text-[#0f172a] dark:text-[#f8fafc] truncate">
+                            {word.word}
+                          </div>
+                          <div className="text-[11px] sm:text-xs text-[#475569] dark:text-[#94a3b8] truncate">
+                            {trDisplay}
+                          </div>
+                        </div>
+
+                        <div className="shrink-0">
+                          {isJustAdded ? (
+                            <span className="inline-flex items-center justify-center px-2.5 py-1 rounded-lg bg-[#ecfdf5] dark:bg-[#022c22] text-[#15803d] dark:text-[#6ee7b7] border border-[#a7f3d0] dark:border-[#065f46] text-[11px] font-bold whitespace-nowrap select-none">
+                              Eklendi ✓
+                            </span>
+                          ) : isAlreadySaved ? (
+                            <span className="inline-flex items-center justify-center px-2.5 py-1 rounded-lg bg-[#ecfdf5] dark:bg-[#022c22] text-[#15803d] dark:text-[#6ee7b7] border border-[#a7f3d0] dark:border-[#065f46] text-[11px] font-bold whitespace-nowrap select-none">
+                              Defterde ✓
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handleAddSingleWordToNotebook(word)}
+                              className="inline-flex items-center justify-center px-2.5 py-1 rounded-lg bg-[#f0fdf4] dark:bg-[#064e3b]/60 hover:bg-[#dcfce7] dark:hover:bg-[#065f46] active:scale-95 text-[#15803d] dark:text-[#6ee7b7] border border-[#86efac] dark:border-[#10b981]/50 text-[11px] font-bold whitespace-nowrap transition-all cursor-pointer"
+                            >
+                              + Deftere Ekle
+                            </button>
+                          )}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
               </div>
             )}
 
