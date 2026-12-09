@@ -260,14 +260,15 @@ export default function App() {
       const shownInSession = sessionStorage.getItem(STORAGE_KEY_DISCOVER_SESSION);
       if (shownInSession === 'true') return;
 
-      // Pick exclusively from Hazırlık Kartları (2,500+ academic words pool)
+      // Pick exclusively from B1-B2 Hazırlık Kartları (academic words pool)
       const prepPool = words.filter(
         (w) =>
           !w.isOfflineDict &&
           !w.id.startsWith('offline_') &&
           !w.isOnlineDict &&
           !w.id.startsWith('online_') &&
-          !w.isGeneralDict
+          !w.isGeneralDict &&
+          (w.cefrLevel === 'B1' || w.cefrLevel === 'B2')
       );
       if (prepPool.length === 0) return;
 
