@@ -13,9 +13,10 @@ import { GamesView } from './components/GamesView';
 import { ExercisesView } from './components/ExercisesView';
 import { AddWordModal } from './components/AddWordModal';
 import { AboutModal } from './components/AboutModal';
-import { WordOfTheDayModal } from './components/WordOfTheDayModal';
+import { DiscoverWordModal } from './components/DiscoverWordModal';
 import { SplashScreen } from './components/SplashScreen';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { Heart, CheckCircle2 } from 'lucide-react';
 
 import { findExactInGeneralDictionary } from './data/generalDictionaryLoader';
 import {
@@ -34,15 +35,7 @@ const STORAGE_KEY_TIME_ATTACK_BEST = 'preplingo_match_time_attack_best';
 const STORAGE_KEY_TIME_ATTACK_BEST_ALT = 'bestTimeAttackScore';
 const STORAGE_KEY_CLASSIC_BEST_TIME = 'preplingo_match_classic_best_time';
 const STORAGE_KEY_NEW_RECORDS = 'preplingo_new_record_flags_v1';
-const STORAGE_KEY_WOTD_DATE = 'preplingo_wotd_date';
-
-function getLocalTodayDateString(): string {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
+const STORAGE_KEY_DISCOVER_SESSION = 'preplingo_discover_word_shown_session';
 
 export interface NewRecordFlags {
   classic: boolean;
@@ -215,9 +208,11 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('dictionary');
   const [isAddWordOpen, setIsAddWordOpen] = useState(false);
   const [isAboutOpen, setIsAboutOpen] = useState(false);
-  const [wotdWord, setWotdWord] = useState<WordEntry | null>(null);
-  const [isWotdOpen, setIsWotdOpen] = useState(false);
-  const wotdCheckedRef = useRef<boolean>(false);
+  const [discoverWord, setDiscoverWord] = useState<WordEntry | null>(null);
+  const [isDiscoverOpen, setIsDiscoverOpen] = useState(false);
+  const [discoverToast, setDiscoverToast] = useState<string | null>(null);
+  const discoverCheckedRef = useRef<boolean>(false);
+  const discoverToastTimerRef = useRef<number | null>(null);
   const [practiceWordId, setPracticeWordId] = useState<string | undefined>(undefined);
 
   // Single centralized Back Button Guard (App.tsx only)
@@ -225,7 +220,7 @@ export default function App() {
   const activeTabRef = useRef<ActiveTab>(activeTab);
   const isAddWordOpenRef = useRef<boolean>(isAddWordOpen);
   const isAboutOpenRef = useRef<boolean>(isAboutOpen);
-  const isWotdOpenRef = useRef<boolean>(isWotdOpen);
+  const isDiscoverOpenRef = useRef<boolean>(isDiscoverOpen);
   const isGuardArmedRef = useRef<boolean>(false);
   const canExitRef = useRef<boolean>(false);
   const exitTimerRef = useRef<number | null>(null);
@@ -243,41 +238,75 @@ export default function App() {
   }, [isAboutOpen]);
 
   useEffect(() => {
-    isWotdOpenRef.current = isWotdOpen;
-  }, [isWotdOpen]);
+    isDiscoverOpenRef.current = isDiscoverOpen;
+  }, [isDiscoverOpen]);
 
-  // Show "Günün Kelimesi" once per day immediately after the 2s Splash Screen finishes
   useEffect(() => {
-    if (showSplash || wotdCheckedRef.current) return;
+    return () => {
+      if (discoverToastTimerRef.current !== null) {
+        window.clearTimeout(discoverToastTimerRef.current);
+        discoverToastTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  // Show "Yeni Kelime Keşfet" once per app session immediately after the 2s Splash Screen finishes
+  useEffect(() => {
+    if (showSplash || discoverCheckedRef.current) return;
     if (typeof window === 'undefined') return;
-    wotdCheckedRef.current = true;
+    discoverCheckedRef.current = true;
 
     try {
-      const today = getLocalTodayDateString();
-      const lastShownDate = localStorage.getItem(STORAGE_KEY_WOTD_DATE);
-      if (lastShownDate === today) return;
+      const shownInSession = sessionStorage.getItem(STORAGE_KEY_DISCOVER_SESSION);
+      if (shownInSession === 'true') return;
 
-      // Pick exclusively from B1-B2 academic Prep Cards pool (preferring unsaved words)
+      // Pick exclusively from Hazırlık Kartları (2,500+ academic words pool)
       const prepPool = words.filter(
         (w) =>
           !w.isOfflineDict &&
           !w.id.startsWith('offline_') &&
           !w.isOnlineDict &&
           !w.id.startsWith('online_') &&
-          !w.isGeneralDict &&
-          (w.cefrLevel === 'B1' || w.cefrLevel === 'B2')
+          !w.isGeneralDict
       );
       if (prepPool.length === 0) return;
 
-      const unsavedPrepPool = prepPool.filter((w) => !w.isFavorite);
+      // Exclude words already saved in Defterim (state + localStorage safeguard)
+      const savedIds = new Set<string>();
+      const savedNormalizedWords = new Set<string>();
+      words.forEach((w) => {
+        if (w.isFavorite) {
+          savedIds.add(w.id);
+          const norm = w.word.trim().toLowerCase();
+          if (norm) savedNormalizedWords.add(norm);
+        }
+      });
+
+      try {
+        const rawFavs = localStorage.getItem(STORAGE_KEY_FAVS);
+        if (rawFavs) {
+          const parsed: unknown = JSON.parse(rawFavs);
+          if (Array.isArray(parsed)) {
+            parsed.forEach((id) => {
+              if (typeof id === 'string') savedIds.add(id);
+            });
+          }
+        }
+      } catch {
+        // Ignore storage parse issues
+      }
+
+      const unsavedPrepPool = prepPool.filter(
+        (w) => !savedIds.has(w.id) && !savedNormalizedWords.has(w.word.trim().toLowerCase())
+      );
       const selectionPool = unsavedPrepPool.length > 0 ? unsavedPrepPool : prepPool;
       const randomIndex = Math.floor(Math.random() * selectionPool.length);
       const chosenWord = selectionPool[randomIndex];
 
       if (chosenWord) {
-        setWotdWord(chosenWord);
-        setIsWotdOpen(true);
-        localStorage.setItem(STORAGE_KEY_WOTD_DATE, today);
+        setDiscoverWord(chosenWord);
+        setIsDiscoverOpen(true);
+        sessionStorage.setItem(STORAGE_KEY_DISCOVER_SESSION, 'true');
       }
     } catch {
       // Ignore storage errors in restricted browsing modes
@@ -295,8 +324,8 @@ export default function App() {
 
   const closeOpenOverlays = useCallback((): boolean => {
     let hadOpenOverlay = false;
-    if (isWotdOpenRef.current) {
-      setIsWotdOpen(false);
+    if (isDiscoverOpenRef.current) {
+      setIsDiscoverOpen(false);
       hadOpenOverlay = true;
     }
     if (isAboutOpenRef.current) {
@@ -391,7 +420,7 @@ export default function App() {
   // Arm web history guard when navigating away from Sözlük or opening a modal (non-native browsers)
   useEffect(() => {
     if (Capacitor.isNativePlatform()) return;
-    if (activeTab !== 'dictionary' || isAboutOpen || isAddWordOpen || isWotdOpen) {
+    if (activeTab !== 'dictionary' || isAboutOpen || isAddWordOpen || isDiscoverOpen) {
       if (canExitRef.current) {
         clearExitToast();
       }
@@ -399,7 +428,7 @@ export default function App() {
         armGuard();
       }
     }
-  }, [activeTab, isAboutOpen, isAddWordOpen, isWotdOpen, armGuard, clearExitToast]);
+  }, [activeTab, isAboutOpen, isAddWordOpen, isDiscoverOpen, armGuard, clearExitToast]);
 
   // Also arm web history guard if a child component opens a word detail card or autocomplete pop-up
   useEffect(() => {
@@ -620,10 +649,24 @@ export default function App() {
           // ignore
         }
       }
-      const favIds = updated.filter((w) => w.isFavorite).map((w) => w.id);
+      const favIds = Array.from(new Set(updated.filter((w) => w.isFavorite).map((w) => w.id)));
       localStorage.setItem(STORAGE_KEY_FAVS, JSON.stringify(favIds));
       return updated;
     });
+  };
+
+  // Add discovered word to Defterim without duplicates, show brief toast, and close modal
+  const handleDiscoverAddToNotebook = (entry: WordEntry) => {
+    handleAddWordsToFavorites([entry.id], [entry]);
+    setIsDiscoverOpen(false);
+    setDiscoverToast("Defterim'e eklendi");
+    if (discoverToastTimerRef.current !== null) {
+      window.clearTimeout(discoverToastTimerRef.current);
+    }
+    discoverToastTimerRef.current = window.setTimeout(() => {
+      discoverToastTimerRef.current = null;
+      setDiscoverToast(null);
+    }, 2200);
   };
 
   // Update status: 'ogrenildi' (Mastered) vs 'calisiliyor' (Learning) with lightweight key-value map
@@ -851,13 +894,36 @@ export default function App() {
         }
       />
 
-      {/* Once-Daily Word of the Day Modal (after 2s Splash Screen) */}
-      <WordOfTheDayModal
-        isOpen={isWotdOpen}
-        word={wotdWord}
-        onAddToNotebook={(entry) => handleAddWordsToFavorites([entry.id], [entry])}
-        onClose={() => setIsWotdOpen(false)}
+      {/* Session-Based "Yeni Kelime Keşfet" Modal (after 2s Splash Screen) */}
+      <DiscoverWordModal
+        isOpen={isDiscoverOpen}
+        word={discoverWord}
+        onAddToNotebook={handleDiscoverAddToNotebook}
+        onClose={() => setIsDiscoverOpen(false)}
       />
+
+      {/* Brief "Defterim'e eklendi" Toast Notification */}
+      {discoverToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          style={{
+            position: 'fixed',
+            bottom: '88px',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 999998,
+            backgroundColor: '#0f172a',
+            color: '#ffffff',
+            borderColor: '#10b981',
+          }}
+          className="px-4 py-2.5 rounded-2xl border-2 shadow-xl flex items-center gap-2 text-xs sm:text-sm font-bold whitespace-nowrap pointer-events-none animate-in fade-in slide-in-from-bottom-2 duration-200"
+        >
+          <Heart width={15} height={15} fill="#f43f5e" stroke="#f43f5e" className="w-4 h-4 shrink-0" />
+          <span>{discoverToast}</span>
+          <CheckCircle2 width={15} height={15} fill="none" stroke="#34d399" className="w-4 h-4 shrink-0" />
+        </div>
+      )}
 
       {/* Double-Back Exit Confirmation Toast (2s, fixed bottom 88px, z-index 999999) */}
       {showExitToast && (
