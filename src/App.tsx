@@ -37,6 +37,18 @@ const STORAGE_KEY_CLASSIC_BEST_TIME = 'preplingo_match_classic_best_time';
 const STORAGE_KEY_NEW_RECORDS = 'preplingo_new_record_flags_v1';
 const STORAGE_KEY_DISCOVER_SESSION = 'preplingo_discover_word_shown_session';
 
+const NAV_TAB_ORDER: ActiveTab[] = [
+  'dictionary',
+  'flashcards',
+  'favorites',
+  'games',
+  'exercises',
+];
+
+const SWIPE_MIN_DISTANCE_PX = 65;
+const SWIPE_HORIZONTAL_RATIO = 1.5;
+const SWIPE_EDGE_GUARD_PX = 25;
+
 export interface NewRecordFlags {
   classic: boolean;
   timeAttack: boolean;
@@ -225,9 +237,148 @@ export default function App() {
   const canExitRef = useRef<boolean>(false);
   const exitTimerRef = useRef<number | null>(null);
 
+  const [tabTransitionDir, setTabTransitionDir] = useState<'next' | 'prev' | null>(null);
+  const isMatchGameActiveRef = useRef<boolean>(false);
+  const touchSwipeStartRef = useRef<{ x: number; y: number } | null>(null);
+
+  const handleMatchGameActiveChange = useCallback((isActive: boolean) => {
+    isMatchGameActiveRef.current = isActive;
+  }, []);
+
   useEffect(() => {
     activeTabRef.current = activeTab;
+    if (activeTab !== 'games') {
+      isMatchGameActiveRef.current = false;
+    }
   }, [activeTab]);
+
+  const hasBlockingOverlayOpen = useCallback((): boolean => {
+    if (
+      showSplash ||
+      isAddWordOpenRef.current ||
+      isAboutOpenRef.current ||
+      isDiscoverOpenRef.current
+    ) {
+      return true;
+    }
+    if (typeof document !== 'undefined') {
+      return Boolean(
+        document.querySelector('[role="dialog"], [role="alertdialog"], [aria-modal="true"]')
+      );
+    }
+    return false;
+  }, [showSplash]);
+
+  const shouldIgnoreSwipeTarget = useCallback((target: EventTarget | null): boolean => {
+    if (!(target instanceof Element)) return false;
+
+    // Ignore touches starting on search boxes, text inputs, forms, or explicitly guarded zones
+    if (
+      target.closest(
+        'input, textarea, select, [contenteditable="true"], [contenteditable=""], [role="textbox"], [role="searchbox"], form, [data-swipe-ignore="true"]'
+      )
+    ) {
+      return true;
+    }
+
+    // Ignore touches starting inside a horizontally scrollable inner strip (e.g., filter ribbons)
+    let el: Element | null = target;
+    while (el && el.tagName !== 'MAIN' && el !== document.body) {
+      const style = window.getComputedStyle(el);
+      const overflowX = style.overflowX;
+      if (
+        (overflowX === 'auto' || overflowX === 'scroll') &&
+        el.scrollWidth > el.clientWidth + 4
+      ) {
+        return true;
+      }
+      el = el.parentElement;
+    }
+
+    return false;
+  }, []);
+
+  const handleMainTouchStart = useCallback(
+    (e: React.TouchEvent<HTMLElement>) => {
+      if (e.touches.length !== 1) {
+        touchSwipeStartRef.current = null;
+        return;
+      }
+
+      if (
+        hasBlockingOverlayOpen() ||
+        (activeTabRef.current === 'games' && isMatchGameActiveRef.current)
+      ) {
+        touchSwipeStartRef.current = null;
+        return;
+      }
+
+      const touch = e.touches[0];
+      const startX = touch.clientX;
+      const startY = touch.clientY;
+      const viewportWidth = typeof window !== 'undefined' ? window.innerWidth : 0;
+
+      // Edge-guard: ignore touches within 25px of left/right edges so OS back gesture never conflicts
+      if (
+        startX < SWIPE_EDGE_GUARD_PX ||
+        (viewportWidth > 0 && startX > viewportWidth - SWIPE_EDGE_GUARD_PX)
+      ) {
+        touchSwipeStartRef.current = null;
+        return;
+      }
+
+      if (shouldIgnoreSwipeTarget(e.target)) {
+        touchSwipeStartRef.current = null;
+        return;
+      }
+
+      touchSwipeStartRef.current = { x: startX, y: startY };
+    },
+    [hasBlockingOverlayOpen, shouldIgnoreSwipeTarget]
+  );
+
+  const handleMainTouchCancel = useCallback(() => {
+    touchSwipeStartRef.current = null;
+  }, []);
+
+  const handleMainTouchEnd = useCallback(
+    (e: React.TouchEvent<HTMLElement>) => {
+      const start = touchSwipeStartRef.current;
+      touchSwipeStartRef.current = null;
+      if (!start || e.changedTouches.length === 0) return;
+
+      if (
+        hasBlockingOverlayOpen() ||
+        (activeTabRef.current === 'games' && isMatchGameActiveRef.current)
+      ) {
+        return;
+      }
+
+      const endTouch = e.changedTouches[0];
+      const deltaX = endTouch.clientX - start.x;
+      const deltaY = endTouch.clientY - start.y;
+      const absX = Math.abs(deltaX);
+      const absY = Math.abs(deltaY);
+
+      // Threshold guards: at least 65px horizontal travel and at least 1.5x vertical movement
+      if (absX < SWIPE_MIN_DISTANCE_PX) return;
+      if (absX < absY * SWIPE_HORIZONTAL_RATIO) return;
+
+      const currentIdx = NAV_TAB_ORDER.indexOf(activeTabRef.current);
+      if (currentIdx === -1) return;
+
+      // Swipe left (deltaX < 0) -> next tab; Swipe right (deltaX > 0) -> previous tab
+      const nextIdx = deltaX < 0 ? currentIdx + 1 : currentIdx - 1;
+      if (nextIdx < 0 || nextIdx >= NAV_TAB_ORDER.length) return;
+
+      setTabTransitionDir(deltaX < 0 ? 'next' : 'prev');
+      setActiveTab(NAV_TAB_ORDER[nextIdx]);
+      if (typeof window !== 'undefined') {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    },
+    [hasBlockingOverlayOpen]
+  );
 
   useEffect(() => {
     isAddWordOpenRef.current = isAddWordOpen;
@@ -809,8 +960,24 @@ export default function App() {
 
       <OfflineIndicator />
 
-      {/* Main Content Area */}
-      <main className="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-6 pt-6">
+      {/* Main Content Area (supports guarded horizontal touch-swipe tab navigation) */}
+      <main
+        onTouchStart={handleMainTouchStart}
+        onTouchEnd={handleMainTouchEnd}
+        onTouchCancel={handleMainTouchCancel}
+        className="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-6 pt-6"
+      >
+        <div
+          key={activeTab}
+          onAnimationEnd={() => setTabTransitionDir(null)}
+          className={
+            tabTransitionDir === 'next'
+              ? 'preplingo-tab-slide-next'
+              : tabTransitionDir === 'prev'
+                ? 'preplingo-tab-slide-prev'
+                : undefined
+          }
+        >
         {activeTab === 'dictionary' && (
           <DictionaryView
             words={words}
@@ -864,8 +1031,12 @@ export default function App() {
               setActiveTab('dictionary');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
-            onNavigateToFlashcards={() => setActiveTab('flashcards')}
+            onNavigateToFlashcards={() => {
+              setTabTransitionDir(null);
+              setActiveTab('flashcards');
+            }}
             onAddWordsToFavorites={handleAddWordsToFavorites}
+            onActiveGameChange={handleMatchGameActiveChange}
           />
         )}
 
@@ -881,11 +1052,13 @@ export default function App() {
             onToggleFavorite={handleToggleFavorite}
             onAddWordsToFavorites={handleAddWordsToFavorites}
             onNavigateToDictionary={() => {
+              setTabTransitionDir(null);
               setActiveTab('dictionary');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
           />
         )}
+        </div>
       </main>
 
       {/* Add Word Modal */}
@@ -965,7 +1138,10 @@ export default function App() {
       {/* Material 3 Bottom Navigation Bar */}
       <BottomNav
         activeTab={activeTab}
-        onTabChange={(tab) => setActiveTab(tab)}
+        onTabChange={(tab) => {
+          setTabTransitionDir(null);
+          setActiveTab(tab);
+        }}
         favoritesCount={favoritesCount}
       />
     </div>

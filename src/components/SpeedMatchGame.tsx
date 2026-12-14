@@ -41,6 +41,7 @@ interface SpeedMatchGameProps {
   onNavigateToDictionary?: () => void;
   onNavigateToFlashcards?: () => void;
   onAddWordsToFavorites?: (wordIds: string[], fallbackEntries?: WordEntry[]) => void;
+  onActiveGameChange?: (isActive: boolean) => void;
 }
 
 /**
@@ -111,6 +112,7 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
   onNavigateToDictionary,
   onNavigateToFlashcards,
   onAddWordsToFavorites,
+  onActiveGameChange,
 }) => {
   // Game Mode: 'classic' (relaxed round) vs 'time_attack' (60s countdown)
   const [gameMode, setGameMode] = useState<MatchGameMode>('classic');
@@ -140,7 +142,11 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
 
   useEffect(() => {
     gameStateRef.current = gameState;
-  }, [gameState]);
+    onActiveGameChange?.(gameState === 'playing');
+    return () => {
+      onActiveGameChange?.(false);
+    };
+  }, [gameState, onActiveGameChange]);
 
   useEffect(() => {
     return registerBackHandler(() => {
