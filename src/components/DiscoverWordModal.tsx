@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useRef } from 'react';
-import { Sparkles, Volume2 } from 'lucide-react';
+import { Sparkles, Volume2, X } from 'lucide-react';
 import { WordEntry } from '../types';
 import { getCefrBadgeClass, getPosBadgeClass, getPosTurkishLabel } from '../utils/themeBadges';
 import { speakText } from '../utils/textToSpeech';
@@ -90,10 +90,21 @@ export const DiscoverWordModal: React.FC<DiscoverWordModalProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-[380px] sm:max-w-md max-h-[88dvh] overflow-y-auto bg-[#FFFFFF] dark:bg-[#1E293B] rounded-3xl p-5 sm:p-6 border-2 border-[#B4C6A6] dark:border-[#334155] shadow-2xl space-y-4 sm:space-y-5 animate-in zoom-in-95 duration-200"
+        className="relative w-full max-w-[380px] sm:max-w-md max-h-[88dvh] overflow-y-auto bg-[#ffffff] dark:bg-[#1e293b] rounded-3xl p-5 sm:p-6 border-2 border-[#B4C6A6] dark:border-[#334155] shadow-2xl space-y-4 sm:space-y-5 animate-in zoom-in-95 duration-200"
       >
+        {/* Top-Right Close Button */}
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Kapat"
+          title="Kapat"
+          className="absolute top-3 right-3 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-[#475569] dark:text-[#cbd5e1] hover:text-[#0f172a] dark:hover:text-[#f8fafc] hover:bg-[#f1f5f9] dark:hover:bg-[#334155] transition-colors cursor-pointer"
+        >
+          <X width={20} height={20} stroke="currentColor" fill="none" className="w-5 h-5" />
+        </button>
+
         {/* Top Header: Title & Subtitle */}
-        <div className="flex items-start gap-3">
+        <div className="flex items-start gap-3 pr-10">
           <div className="w-10 h-10 rounded-2xl bg-[#ECFDF5] dark:bg-[#064E3B] border border-[#A7F3D0] dark:border-[#059669] text-[#16a34a] dark:text-[#6EE7B7] flex items-center justify-center shrink-0 mt-0.5">
             <Sparkles width={20} height={20} stroke="currentColor" fill="none" className="w-5 h-5" />
           </div>
@@ -111,7 +122,7 @@ export const DiscoverWordModal: React.FC<DiscoverWordModalProps> = ({
         </div>
 
         {/* Word Content Card */}
-        <div className="rounded-2xl bg-[#F4F9F0] dark:bg-[#0F172A] border border-[#D4E4C8] dark:border-[#334155] p-4 sm:p-5 space-y-3 text-center">
+        <div className="rounded-2xl bg-[#F4F9F0] dark:bg-[#0f172a] border border-[#D4E4C8] dark:border-[#334155] p-4 sm:p-5 space-y-3 text-center">
           {/* Level & Part of Speech Badges */}
           <div className="flex flex-wrap items-center justify-center gap-1.5">
             {word.cefrLevel && (
@@ -194,7 +205,7 @@ export const DiscoverWordModal: React.FC<DiscoverWordModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[46px] px-4 py-2.5 rounded-2xl bg-[#F1F5F9] dark:bg-[#0F172A] hover:bg-[#E2E8F0] dark:hover:bg-[#334155] text-[#0F172A] dark:text-[#F8FAFC] border border-[#CBD5E1] dark:border-[#334155] font-bold text-xs sm:text-sm transition-all cursor-pointer active:scale-[0.98]"
+            className="min-h-[46px] px-4 py-2.5 rounded-2xl bg-transparent dark:bg-[#0f172a] hover:bg-[#f1f5f9] dark:hover:bg-[#334155] text-[#334155] dark:text-[#e2e8f0] border border-[#cbd5e1] dark:border-[#475569] font-bold text-xs sm:text-sm transition-all cursor-pointer active:scale-[0.98]"
           >
             Kapat
           </button>

@@ -815,6 +815,7 @@ export default function App() {
           <DictionaryView
             words={words}
             onToggleFavorite={handleToggleFavorite}
+            onAddWordsToFavorites={handleAddWordsToFavorites}
             onUpdateStatus={handleUpdateStatus}
             onPracticeWord={handlePracticeWord}
           />
@@ -825,6 +826,10 @@ export default function App() {
             words={words}
             onToggleFavorite={handleToggleFavorite}
             onUpdateStatus={handleUpdateStatus}
+            onNavigateToDictionary={() => {
+              setActiveTab('dictionary');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
           />
         )}
 
@@ -834,7 +839,10 @@ export default function App() {
             onToggleFavorite={handleToggleFavorite}
             onUpdateStatus={handleUpdateStatus}
             onPracticeWord={handlePracticeWord}
-            onNavigateToDictionary={() => setActiveTab('dictionary')}
+            onNavigateToDictionary={() => {
+              setActiveTab('dictionary');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
             highScore={highScore}
             classicBestTime={classicBestTime}
             newRecordFlags={newRecordFlags}
@@ -852,7 +860,10 @@ export default function App() {
             newRecordFlags={newRecordFlags}
             onClassicComplete={handleClassicComplete}
             onTimeAttackComplete={handleTimeAttackComplete}
-            onNavigateToDictionary={() => setActiveTab('dictionary')}
+            onNavigateToDictionary={() => {
+              setActiveTab('dictionary');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
             onNavigateToFlashcards={() => setActiveTab('flashcards')}
             onAddWordsToFavorites={handleAddWordsToFavorites}
           />
@@ -869,6 +880,10 @@ export default function App() {
             )}
             onToggleFavorite={handleToggleFavorite}
             onAddWordsToFavorites={handleAddWordsToFavorites}
+            onNavigateToDictionary={() => {
+              setActiveTab('dictionary');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
           />
         )}
       </main>

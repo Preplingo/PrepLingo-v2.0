@@ -8,6 +8,7 @@ import {
   Sparkles,
   CheckCircle2,
   AlertCircle,
+  Home,
 } from 'lucide-react';
 import { WordEntry } from '../types';
 import { speakText } from '../utils/textToSpeech';
@@ -22,6 +23,7 @@ import confetti from 'canvas-confetti';
 interface SpeakingPracticeProps {
   words: WordEntry[];
   initialWordId?: string;
+  onNavigateToDictionary?: () => void;
 }
 
 // Global browser SpeechRecognition type declaration
@@ -30,7 +32,11 @@ interface IWindowWithSpeech extends Window {
   webkitSpeechRecognition?: any;
 }
 
-export const SpeakingPractice: React.FC<SpeakingPracticeProps> = ({ words, initialWordId }) => {
+export const SpeakingPractice: React.FC<SpeakingPracticeProps> = ({
+  words,
+  initialWordId,
+  onNavigateToDictionary,
+}) => {
   const [selectedWordIndex, setSelectedWordIndex] = useState(0);
   const [isRecording, setIsRecording] = useState(false);
   const [recordedTranscript, setRecordedTranscript] = useState('');
@@ -163,6 +169,23 @@ export const SpeakingPractice: React.FC<SpeakingPracticeProps> = ({ words, initi
       }
     }
     setIsRecording(false);
+  };
+
+  const handleReturnHome = () => {
+    stopRecording();
+    if (typeof window !== 'undefined' && window.speechSynthesis) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore
+      }
+    }
+    setEvaluationResult(null);
+    setRecordedTranscript('');
+    setMicError(null);
+    if (onNavigateToDictionary) {
+      onNavigateToDictionary();
+    }
   };
 
   return (
@@ -394,6 +417,20 @@ export const SpeakingPractice: React.FC<SpeakingPracticeProps> = ({ words, initi
                 &quot;{evaluationResult.transcript}&quot;
               </span>
             </div>
+
+            {/* Secondary Action: Return Home */}
+            {onNavigateToDictionary && (
+              <div className="pt-2 border-t border-[#c7d2fe] dark:border-[#334155]">
+                <button
+                  type="button"
+                  onClick={handleReturnHome}
+                  className="w-full min-h-[44px] py-2.5 px-4 rounded-2xl bg-transparent dark:bg-[#0f172a] hover:bg-[#ffffff]/70 dark:hover:bg-[#334155] text-[#334155] dark:text-[#e2e8f0] border border-[#cbd5e1] dark:border-[#475569] font-semibold text-xs sm:text-sm transition-colors cursor-pointer flex items-center justify-center gap-2 active:scale-[0.98]"
+                >
+                  <Home width={16} height={16} fill="none" stroke="currentColor" className="w-4 h-4 shrink-0" />
+                  <span>Ana Sayfaya Dön</span>
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>

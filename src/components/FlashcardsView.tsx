@@ -9,7 +9,9 @@ import {
   Heart,
   Sparkles,
   Layers,
-  Clock
+  Clock,
+  Home,
+  Trophy,
 } from 'lucide-react';
 import { WordEntry, CefrFilter, WordStatus } from '../types';
 import { speakText } from '../utils/textToSpeech';
@@ -21,6 +23,7 @@ interface FlashcardsViewProps {
   words: WordEntry[];
   onToggleFavorite: (id: string) => void;
   onUpdateStatus?: (id: string, status: WordStatus) => void;
+  onNavigateToDictionary?: () => void;
 }
 
 // Robust Fisher-Yates shuffle algorithm to ensure true uniform randomization
@@ -37,12 +40,14 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
   words,
   onToggleFavorite,
   onUpdateStatus,
+  onNavigateToDictionary,
 }) => {
   const [cefrFilter, setCefrFilter] = useState<CefrFilter | 'Defterim'>('Tümü');
   const [deck, setDeck] = useState<WordEntry[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isFlipped, setIsFlipped] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const [isDeckCompleted, setIsDeckCompleted] = useState(false);
 
   // Filter words according to chosen tab
   const eligibleWords = useMemo(() => {
@@ -65,6 +70,7 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
     setDeck(fisherYatesShuffle(eligibleWords));
     setCurrentIndex(0);
     setIsFlipped(false);
+    setIsDeckCompleted(false);
   }, [eligibleWords]);
 
   const currentWord = deck[currentIndex];
@@ -88,11 +94,21 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
   };
 
   const handleShuffle = () => {
-    if (deck.length <= 1) return;
-    const shuffled = fisherYatesShuffle(deck);
+    if (deck.length === 0) return;
+    const shuffled = deck.length > 1 ? fisherYatesShuffle(deck) : [...deck];
     setDeck(shuffled);
     setCurrentIndex(0);
     setIsFlipped(false);
+    setIsDeckCompleted(false);
+  };
+
+  const handleReturnHome = () => {
+    setIsDeckCompleted(false);
+    setCurrentIndex(0);
+    setIsFlipped(false);
+    if (onNavigateToDictionary) {
+      onNavigateToDictionary();
+    }
   };
 
   const handleMarkMastered = () => {
@@ -107,6 +123,7 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
         spread: 60,
         origin: { y: 0.7 },
       });
+      setIsDeckCompleted(true);
     } else {
       handleNext();
     }
@@ -118,7 +135,9 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
       onUpdateStatus(currentWord.id, 'calisiliyor');
     }
 
-    if (currentIndex < deck.length - 1) {
+    if (currentIndex === deck.length - 1) {
+      setIsDeckCompleted(true);
+    } else {
       handleNext();
     }
   };
@@ -239,22 +258,85 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
 
       {/* Main Flashcard Container */}
       {deck.length === 0 ? (
-        <div className="bg-[#ffffff] dark:bg-[#1e293b] rounded-3xl p-10 text-center border border-[#e2e8f0] dark:border-[#334155]">
-          <Layers width={48} height={48} fill="none" stroke="#94a3b8" className="w-12 h-12 mx-auto mb-3" />
-          <h3 className="text-lg font-bold text-[#0f172a] dark:text-[#f8fafc]">Bu destede kelime bulunmuyor</h3>
-          <p className="text-sm text-[#475569] dark:text-[#94a3b8] mt-1">
-            {cefrFilter === 'Defterim'
-              ? 'Henüz Defterim listenizde kelime bulunmuyor. Sözlükten veya oyunlardan kelimeleri kalp simgesine dokunarak Defterim\'e ekleyip burada pratik yapabilirsiniz!'
-              : 'Farklı bir seviye filtresi seçmeyi deneyebilirsiniz.'}
-          </p>
-          <button
-            type="button"
-            onClick={() => setCefrFilter('Tümü')}
-            style={{ backgroundColor: '#16a34a', color: '#ffffff' }}
-            className="legacy-btn-green mt-4 px-4 py-2 bg-[#16a34a] text-[#ffffff] rounded-xl text-xs font-semibold hover:bg-[#15803d] transition-colors cursor-pointer"
-          >
-            Tüm Kartları Göster
-          </button>
+        <div className="bg-[#ffffff] dark:bg-[#1e293b] rounded-3xl p-8 sm:p-10 text-center border border-[#e2e8f0] dark:border-[#334155] space-y-4">
+          <Layers width={48} height={48} fill="none" stroke="#94a3b8" className="w-12 h-12 mx-auto" />
+          <div className="space-y-1">
+            <h3 className="text-lg font-bold text-[#0f172a] dark:text-[#f8fafc]">Bu destede kelime bulunmuyor</h3>
+            <p className="text-sm text-[#475569] dark:text-[#94a3b8]">
+              {cefrFilter === 'Defterim'
+                ? 'Henüz Defterim listenizde kelime bulunmuyor. Sözlükten veya oyunlardan kelimeleri kalp simgesine dokunarak Defterim\'e ekleyip burada pratik yapabilirsiniz!'
+                : 'Farklı bir seviye filtresi seçmeyi deneyebilirsiniz.'}
+            </p>
+          </div>
+          <div className="flex flex-col gap-2.5 max-w-sm mx-auto pt-1">
+            <button
+              type="button"
+              onClick={() => setCefrFilter('Tümü')}
+              style={{ backgroundColor: '#16a34a', color: '#ffffff' }}
+              className="legacy-btn-green w-full min-h-[44px] px-4 py-2.5 bg-[#16a34a] text-[#ffffff] rounded-2xl text-xs sm:text-sm font-bold hover:bg-[#15803d] transition-colors cursor-pointer"
+            >
+              Tüm Kartları Göster
+            </button>
+            {onNavigateToDictionary && (
+              <button
+                type="button"
+                onClick={handleReturnHome}
+                className="w-full min-h-[44px] py-2.5 px-4 rounded-2xl bg-transparent dark:bg-[#0f172a] hover:bg-[#f1f5f9] dark:hover:bg-[#334155] text-[#334155] dark:text-[#e2e8f0] border border-[#cbd5e1] dark:border-[#475569] font-semibold text-xs sm:text-sm transition-colors cursor-pointer flex items-center justify-center gap-2 active:scale-[0.98]"
+              >
+                <Home width={16} height={16} fill="none" stroke="currentColor" className="w-4 h-4 shrink-0" />
+                <span>Ana Sayfaya Dön</span>
+              </button>
+            )}
+          </div>
+        </div>
+      ) : isDeckCompleted ? (
+        <div className="bg-[#ffffff] dark:bg-[#1e293b] rounded-3xl p-6 sm:p-8 text-center border-2 border-[#a7f3d0] dark:border-[#334155] shadow-sm space-y-5 animate-in fade-in duration-200">
+          <div className="w-16 h-16 mx-auto rounded-3xl bg-[#ecfdf5] dark:bg-[#022c22] border-2 border-[#a7f3d0] dark:border-[#065f46] flex items-center justify-center text-[#16a34a] dark:text-[#34d399]">
+            <Trophy width={32} height={32} fill="none" stroke="currentColor" className="w-8 h-8" />
+          </div>
+
+          <div className="space-y-1.5">
+            <h3 className="text-xl sm:text-2xl font-extrabold font-['Outfit'] text-[#0f172a] dark:text-[#f8fafc]">
+              Tekrar Tamamlandı!
+            </h3>
+            <p className="text-xs sm:text-sm text-[#475569] dark:text-[#94a3b8] leading-relaxed max-w-md mx-auto">
+              Seçili destedeki <strong className="text-[#0f172a] dark:text-[#f8fafc]">{deck.length}</strong> kartın tamamını gözden geçirdiniz.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 max-w-sm mx-auto">
+            <div className="p-3 rounded-2xl bg-[#ecfdf5] dark:bg-[#0f172a] border border-[#a7f3d0] dark:border-[#334155]">
+              <span className="text-[11px] font-bold text-[#15803d] dark:text-[#34d399] block">Öğrenildi</span>
+              <span className="text-2xl font-extrabold font-mono text-[#0f172a] dark:text-[#f8fafc]">{masteredCount}</span>
+            </div>
+            <div className="p-3 rounded-2xl bg-[#fffbeb] dark:bg-[#0f172a] border border-[#fde68a] dark:border-[#334155]">
+              <span className="text-[11px] font-bold text-[#b45309] dark:text-[#fcd34d] block">Çalışılıyor</span>
+              <span className="text-2xl font-extrabold font-mono text-[#0f172a] dark:text-[#f8fafc]">{learningCount}</span>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-2.5 max-w-sm mx-auto pt-2">
+            <button
+              type="button"
+              onClick={handleShuffle}
+              style={{ backgroundColor: '#16a34a', color: '#ffffff' }}
+              className="legacy-btn-green w-full min-h-[44px] py-3 px-4 rounded-2xl bg-[#16a34a] hover:bg-[#15803d] active:scale-[0.98] text-[#ffffff] font-bold text-xs sm:text-sm shadow-sm transition-all flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Shuffle width={16} height={16} fill="none" stroke="#ffffff" className="w-4 h-4 shrink-0" />
+              <span>Desteyi Karıştır ve Tekrar Başla</span>
+            </button>
+
+            {onNavigateToDictionary && (
+              <button
+                type="button"
+                onClick={handleReturnHome}
+                className="w-full min-h-[44px] py-2.5 px-4 rounded-2xl bg-transparent dark:bg-[#0f172a] hover:bg-[#f1f5f9] dark:hover:bg-[#334155] text-[#334155] dark:text-[#e2e8f0] border border-[#cbd5e1] dark:border-[#475569] font-semibold text-xs sm:text-sm transition-colors cursor-pointer flex items-center justify-center gap-2 active:scale-[0.98]"
+              >
+                <Home width={16} height={16} fill="none" stroke="currentColor" className="w-4 h-4 shrink-0" />
+                <span>Ana Sayfaya Dön</span>
+              </button>
+            )}
+          </div>
         </div>
       ) : (
         <div className="space-y-5">

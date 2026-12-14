@@ -6,6 +6,25 @@ import { WordEntry } from '../types';
 const normCache = new Map<string, string>();
 const MAX_CACHE_SIZE = 4000;
 
+const TURKISH_SPECIFIC_CHAR_REGEX = /[çğıİöşüÇĞÖŞÜ]/;
+
+/**
+ * Turkish-locale lowercase conversion that cleanly handles İ -> i and I -> ı
+ * without combining dot (\u0307) corruption.
+ */
+export function toTurkishLower(text: string): string {
+  if (!text) return '';
+  return text.toLocaleLowerCase('tr-TR').replace(/\u0307/g, '');
+}
+
+/**
+ * Returns true if the input contains any Turkish-specific character (ç, ğ, ı, İ, ö, ş, ü).
+ */
+export function hasTurkishSpecificChars(text: string): boolean {
+  if (!text) return false;
+  return TURKISH_SPECIFIC_CHAR_REGEX.test(text);
+}
+
 /**
  * Utility to normalize Turkish and English strings for diacritic-tolerant prefix search.
  * Converts characters like ç, ğ, ı, ö, ş, ü to basic latin counterparts
@@ -16,8 +35,7 @@ export function normalizeForSearch(text: string): string {
   const cached = normCache.get(text);
   if (cached !== undefined) return cached;
 
-  const normalized = text
-    .toLocaleLowerCase('tr-TR')
+  const normalized = toTurkishLower(text)
     .replace(/ğ/g, 'g')
     .replace(/ü/g, 'u')
     .replace(/ş/g, 's')
@@ -36,12 +54,11 @@ export function normalizeForSearch(text: string): string {
 }
 
 /**
- * Splits a string into lowercase Turkish/English word tokens for word-boundary prefix matching.
+ * Splits a string into Turkish-lowercase word tokens for word-boundary prefix matching.
  */
-function extractRawTokens(text: string): string[] {
+export function extractTurkishTokens(text: string): string[] {
   if (!text) return [];
-  return text
-    .toLocaleLowerCase('tr-TR')
+  return toTurkishLower(text)
     .split(/[^a-z0-9çğıöşüâîû]+/i)
     .filter(Boolean);
 }
@@ -53,13 +70,18 @@ export function matchesQuery(target: string, query: string): boolean {
   if (!query) return true;
   if (!target) return false;
 
-  const cleanQuery = query.trim().toLocaleLowerCase('tr-TR');
-  const normQuery = normalizeForSearch(query);
-  if (!normQuery) return true;
+  const trimmedQuery = query.trim();
+  const cleanQuery = toTurkishLower(trimmedQuery);
+  const normQuery = normalizeForSearch(trimmedQuery);
+  if (!cleanQuery && !normQuery) return true;
 
-  const rawTokens = extractRawTokens(target);
+  const rawTokens = extractTurkishTokens(target);
   if (rawTokens.some((t) => t.startsWith(cleanQuery))) {
     return true;
+  }
+
+  if (hasTurkishSpecificChars(trimmedQuery)) {
+    return false;
   }
 
   const normTokens = normalizeForSearch(target).split(' ').filter(Boolean);
@@ -79,6 +101,7 @@ export interface WordSearchIndex {
   meaningNorm: string;
   meaningRawTokens: string[];
   meaningNormTokens: string[];
+  meaningSensesRaw: string[];
   meaningSensesLower: string[];
   meaningSensesNorm: string[];
 }
@@ -88,22 +111,22 @@ const wordIndexCache = new WeakMap<WordEntry, WordSearchIndex>();
 export function getWordSearchIndex(word: WordEntry): WordSearchIndex {
   let index = wordIndexCache.get(word);
   if (!index) {
-    const wordLower = (word.word || '').trim().toLowerCase();
+    const wordLower = toTurkishLower((word.word || '').trim());
     const wordNorm = normalizeForSearch(word.word || '');
     const wordTokens = wordNorm ? wordNorm.split(' ').filter(Boolean) : [];
 
-    const meaningRaw = (word.trMeaning || '').trim();
-    const meaningLower = meaningRaw.toLocaleLowerCase('tr-TR');
+    const meaningRaw = (word.trMeaning || word.meaning || '').trim();
+    const meaningLower = toTurkishLower(meaningRaw);
     const meaningNorm = normalizeForSearch(meaningRaw);
-    const meaningRawTokens = extractRawTokens(meaningRaw);
+    const meaningRawTokens = extractTurkishTokens(meaningRaw);
     const meaningNormTokens = meaningNorm ? meaningNorm.split(' ').filter(Boolean) : [];
 
-    const rawSenses = meaningRaw
-      .split(/[,;/]/)
-      .map((s) => s.trim())
+    const meaningSensesRaw = meaningRaw
+      .split(/[,;]+/)
+      .map((s) => s.trim().replace(/\s+/g, ' '))
       .filter(Boolean);
-    const meaningSensesLower = rawSenses.map((s) => s.toLocaleLowerCase('tr-TR'));
-    const meaningSensesNorm = rawSenses.map((s) => normalizeForSearch(s)).filter(Boolean);
+    const meaningSensesLower = meaningSensesRaw.map((s) => toTurkishLower(s));
+    const meaningSensesNorm = meaningSensesRaw.map((s) => normalizeForSearch(s)).filter(Boolean);
 
     index = {
       id: word.id,
@@ -114,6 +137,7 @@ export function getWordSearchIndex(word: WordEntry): WordSearchIndex {
       meaningNorm,
       meaningRawTokens,
       meaningNormTokens,
+      meaningSensesRaw,
       meaningSensesLower,
       meaningSensesNorm,
     };
@@ -132,51 +156,54 @@ export function fastMatchWord(word: WordEntry, rawQuery: string): boolean {
   if (!trimmed) return true;
 
   const index = getWordSearchIndex(word);
-  const queryLower = trimmed.toLowerCase();
-  const queryTrLower = trimmed.toLocaleLowerCase('tr-TR');
+  const queryTrLower = toTurkishLower(trimmed);
   const normQuery = normalizeForSearch(trimmed);
+  const queryHasTurkish = hasTurkishSpecificChars(trimmed);
 
-  if (!normQuery) return true;
+  if (!queryTrLower && !normQuery) return true;
 
   // Single-word query: must match the START of the English word or the START of a word in Turkish meaning
   if (!normQuery.includes(' ')) {
     if (
-      index.wordLower.startsWith(queryLower) ||
-      index.wordNorm.startsWith(normQuery)
+      !queryHasTurkish &&
+      (index.wordLower.startsWith(queryTrLower) || index.wordNorm.startsWith(normQuery))
     ) {
       return true;
     }
 
-    if (
-      index.meaningRawTokens.some((token) => token.startsWith(queryTrLower)) ||
-      index.meaningNormTokens.some((token) => token.startsWith(normQuery))
-    ) {
+    if (index.meaningRawTokens.some((token) => token.startsWith(queryTrLower))) {
+      return true;
+    }
+
+    if (!queryHasTurkish && index.meaningNormTokens.some((token) => token.startsWith(normQuery))) {
       return true;
     }
 
     return false;
   }
 
-  // Multi-word query (e.g. phrasal verb "carry out" or Turkish phrase "ders calismak")
+  // Multi-word query (e.g. phrasal verb "carry out" or Turkish phrase "çeki düzen vermek")
   if (
-    index.wordLower.startsWith(queryLower) ||
-    index.wordNorm.startsWith(normQuery) ||
+    (!queryHasTurkish &&
+      (index.wordLower.startsWith(queryTrLower) || index.wordNorm.startsWith(normQuery))) ||
     index.meaningSensesLower.some((s) => s.startsWith(queryTrLower)) ||
-    index.meaningSensesNorm.some((s) => s.startsWith(normQuery))
+    (!queryHasTurkish && index.meaningSensesNorm.some((s) => s.startsWith(normQuery)))
   ) {
     return true;
   }
 
-  const queryTokens = normQuery.split(' ').filter(Boolean);
+  const queryTokens = queryHasTurkish
+    ? extractTurkishTokens(trimmed)
+    : normQuery.split(' ').filter(Boolean);
   if (queryTokens.length === 0) return true;
 
-  const matchesAllEnglish = queryTokens.every((qt) =>
-    index.wordTokens.some((wt) => wt.startsWith(qt))
-  );
-  if (matchesAllEnglish) return true;
+  if (!queryHasTurkish) {
+    const matchesAllEnglish = queryTokens.every((qt) =>
+      index.wordTokens.some((wt) => wt.startsWith(qt))
+    );
+    if (matchesAllEnglish) return true;
+  }
 
-  const matchesAllTurkish = queryTokens.every((qt) =>
-    index.meaningNormTokens.some((mt) => mt.startsWith(qt))
-  );
-  return matchesAllTurkish;
+  const targetTrTokens = queryHasTurkish ? index.meaningRawTokens : index.meaningNormTokens;
+  return queryTokens.every((qt) => targetTrTokens.some((mt) => mt.startsWith(qt)));
 }

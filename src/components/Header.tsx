@@ -34,28 +34,31 @@ export const Header: React.FC<HeaderProps> = ({
       className="sticky top-0 z-30 w-full bg-[#FFFFFF] dark:bg-[#1E293B] border-b border-[#B4C6A6] dark:border-[#334155] transition-colors overflow-x-hidden"
     >
       <div className="max-w-6xl mx-auto px-2.5 sm:px-6 h-16 flex items-center justify-between gap-1.5 sm:gap-4">
-        {/* Left Side: Optional Back Arrow (←) on non-Sözlük tabs + Brand & Wordmark */}
-        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+        {/* Left Side: Prominent 44px+ Back to Home ("← Ana Sayfa") button on all sub-screens + Brand */}
+        <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
           {!isHome && onNavigateHome && (
             <button
               type="button"
               onClick={onNavigateHome}
               style={{
                 backgroundColor: darkMode ? '#0F172A' : '#E2F0D9',
-                borderColor: darkMode ? '#334155' : '#B4C6A6',
+                borderColor: darkMode ? '#475569' : '#B4C6A6',
                 color: darkMode ? '#F8FAFC' : '#0E2F0E',
               }}
-              className="min-h-[34px] min-w-[34px] sm:min-h-[40px] sm:min-w-[40px] p-1.5 sm:p-2 rounded-xl border transition-all flex items-center justify-center shrink-0 cursor-pointer active:scale-95 hover:opacity-85"
-              title="Sözlük'e Dön"
-              aria-label="Sözlük sayfasına dön"
+              className="min-h-[44px] min-w-[44px] px-2.5 sm:px-3 py-1.5 rounded-xl border transition-all flex items-center justify-center gap-1.5 shrink-0 cursor-pointer active:scale-95 hover:opacity-90"
+              title="Ana Sayfaya Dön"
+              aria-label="Ana sayfaya dön"
             >
               <ArrowLeft
                 width={18}
                 height={18}
                 fill="none"
                 stroke={darkMode ? '#F8FAFC' : '#0E2F0E'}
-                className="w-4 h-4 sm:w-5 sm:h-5"
+                className="w-4 h-4 sm:w-[18px] sm:h-[18px] shrink-0"
               />
+              <span className="text-xs font-bold whitespace-nowrap leading-none">
+                Ana Sayfa
+              </span>
             </button>
           )}
 
@@ -64,22 +67,30 @@ export const Header: React.FC<HeaderProps> = ({
             onClick={handleBrandClick}
             aria-label={!isHome ? 'Sözlük ana sayfasına dön' : 'PrepLingo'}
             title={!isHome ? 'Sözlük ana sayfasına dön' : undefined}
-            className={`flex items-center gap-2 min-w-0 text-left rounded-xl py-1 pr-1.5 -ml-0.5 pl-0.5 transition-all ${
+            className={`flex items-center gap-1.5 sm:gap-2 min-w-0 text-left rounded-xl py-1 pr-1 -ml-0.5 pl-0.5 transition-all ${
               !isHome
                 ? 'cursor-pointer hover:opacity-85 active:scale-[0.98]'
                 : 'cursor-default'
             }`}
           >
             <div className="shrink-0">
-              <AppLogo size={32} />
+              <AppLogo size={isHome ? 32 : 28} />
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 sm:gap-2">
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <span className="font-['Outfit'] font-bold text-base sm:text-xl tracking-tight text-[#0E2F0E] dark:text-[#F8FAFC] shrink-0">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span
+                    className={`font-['Outfit'] font-bold tracking-tight text-[#0E2F0E] dark:text-[#F8FAFC] truncate ${
+                      isHome ? 'text-base sm:text-xl' : 'text-sm sm:text-xl'
+                    }`}
+                  >
                     PrepLingo
                   </span>
-                  <span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] leading-none font-mono font-semibold tracking-tight text-[#0E2F0E] dark:text-[#94A3B8] bg-[#E2F0D9] dark:bg-[#0F172A] border border-[#B4C6A6] dark:border-[#334155] shrink-0 select-none">
+                  <span
+                    className={`${
+                      isHome ? 'inline-flex' : 'hidden sm:inline-flex'
+                    } items-center px-1.5 py-0.5 rounded-md text-[10px] leading-none font-mono font-semibold tracking-tight text-[#0E2F0E] dark:text-[#94A3B8] bg-[#E2F0D9] dark:bg-[#0F172A] border border-[#B4C6A6] dark:border-[#334155] shrink-0 select-none`}
+                  >
                     v2.0
                   </span>
                 </div>

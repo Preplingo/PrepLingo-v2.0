@@ -1,6 +1,11 @@
 import { WordEntry, PartOfSpeech, CefrLevel } from '../types';
 import { INITIAL_WORDS } from './initialWords';
-import { normalizeForSearch } from '../utils/turkishSearch';
+import {
+  normalizeForSearch,
+  toTurkishLower,
+  hasTurkishSpecificChars,
+  extractTurkishTokens,
+} from '../utils/turkishSearch';
 
 export const REMOTE_OFFLINE_DICT_URL =
   'https://raw.githubusercontent.com/Preplingo/PrepLingo-v2.0/refs/heads/main/public/sozluk.json';
@@ -34,6 +39,8 @@ interface IndexedOfflineItem {
   pLabel: string;
   pos: PartOfSpeech;
   t: string;
+  tLower: string;
+  tNorm: string;
   tRawTokens: string[];
   tNormTokens: string[];
 }
@@ -586,8 +593,10 @@ class ExternalOfflineDictionary {
 
       const { pos, label } = mapOfflinePartOfSpeech(entry.p);
       const wNorm = normalizeForSearch(wClean);
+      const tLower = toTurkishLower(tClean);
+      const tNorm = normalizeForSearch(tClean);
       const tRawTokens = tokenizeMeaningRaw(tClean);
-      const tNormTokens = normalizeForSearch(tClean).split(' ').filter(Boolean);
+      const tNormTokens = tNorm ? tNorm.split(' ').filter(Boolean) : [];
 
       const item: IndexedOfflineItem = {
         w: wClean,
@@ -596,6 +605,8 @@ class ExternalOfflineDictionary {
         pLabel: label,
         pos,
         t: tClean,
+        tLower,
+        tNorm,
         tRawTokens,
         tNormTokens,
       };
@@ -724,6 +735,194 @@ class ExternalOfflineDictionary {
   }
 
   /**
+   * Fast O(first-match) check: does ANY English headword in offline dictionary start with query?
+   */
+  public hasEnglishPrefixMatch(query: string, extraExcludedSet?: Set<string>): boolean {
+    const trimmed = (query || '').trim();
+    if (!trimmed || !this.isLoaded || hasTurkishSpecificChars(trimmed)) return false;
+
+    const normQuery = normalizeForSearch(trimmed);
+    if (!normQuery) return false;
+
+    const exact = this.byWordMap.get(normQuery);
+    if (exact && !PREP_CARD_WORD_SET.has(exact.wLower) && !extraExcludedSet?.has(exact.wLower)) {
+      return true;
+    }
+
+    for (let i = 0; i < this.items.length; i++) {
+      const item = this.items[i];
+      if (PREP_CARD_WORD_SET.has(item.wLower) || extraExcludedSet?.has(item.wLower)) continue;
+      if (item.wNorm.startsWith(normQuery)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Fast O(first-match) check: does ANY Turkish meaning in offline dictionary start with query?
+   */
+  public hasTurkishMatch(query: string, extraExcludedSet?: Set<string>): boolean {
+    const trimmed = (query || '').trim();
+    if (!trimmed || !this.isLoaded) return false;
+
+    const queryTrLower = toTurkishLower(trimmed);
+    const normQuery = normalizeForSearch(trimmed);
+    const queryHasTurkish = hasTurkishSpecificChars(trimmed);
+    if (!queryTrLower && !normQuery) return false;
+
+    const isMultiWord = queryTrLower.includes(' ');
+    const queryTokens = queryHasTurkish
+      ? extractTurkishTokens(trimmed)
+      : normQuery.split(' ').filter(Boolean);
+
+    for (let i = 0; i < this.items.length; i++) {
+      const item = this.items[i];
+      if (PREP_CARD_WORD_SET.has(item.wLower) || extraExcludedSet?.has(item.wLower)) continue;
+
+      if (queryHasTurkish) {
+        if (!item.tLower.includes(queryTrLower) && !(isMultiWord && queryTokens.every((qt) => item.tLower.includes(qt)))) {
+          continue;
+        }
+        if (!isMultiWord) {
+          if (item.tRawTokens.some((tok) => tok.startsWith(queryTrLower))) return true;
+        } else {
+          if (queryTokens.every((qt) => item.tRawTokens.some((tok) => tok.startsWith(qt)))) return true;
+        }
+      } else {
+        if (!item.tNorm.includes(normQuery) && !(isMultiWord && queryTokens.every((qt) => item.tNorm.includes(qt)))) {
+          continue;
+        }
+        if (!isMultiWord) {
+          if (
+            item.tRawTokens.some((tok) => tok.startsWith(queryTrLower)) ||
+            item.tNormTokens.some((tok) => tok.startsWith(normQuery))
+          ) {
+            return true;
+          }
+        } else {
+          if (queryTokens.every((qt) => item.tNormTokens.some((tok) => tok.startsWith(qt)))) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Direction-specific EN->TR search across the cleaned ~85K offline dictionary.
+   * Only matches English headwords (exact match first, then shortest English prefixes).
+   */
+  public searchEnglish(
+    query: string,
+    maxResults = 40,
+    extraExcludedSet?: Set<string>
+  ): WordEntry[] {
+    const trimmed = (query || '').trim();
+    if (!trimmed) return [];
+
+    if (!this.isLoaded) {
+      this.load();
+      return [];
+    }
+
+    if (hasTurkishSpecificChars(trimmed)) return [];
+
+    const normQuery = normalizeForSearch(trimmed);
+    if (!normQuery) return [];
+
+    const exactMatches: WordEntry[] = [];
+    const prefixMatches: WordEntry[] = [];
+
+    const exactItem = this.byWordMap.get(normQuery);
+    if (
+      exactItem &&
+      !PREP_CARD_WORD_SET.has(exactItem.wLower) &&
+      !extraExcludedSet?.has(exactItem.wLower)
+    ) {
+      exactMatches.push(createOfflineWordEntry(exactItem));
+    }
+
+    for (let i = 0; i < this.items.length; i++) {
+      const item = this.items[i];
+      if (item.wNorm === normQuery) continue;
+      if (PREP_CARD_WORD_SET.has(item.wLower) || extraExcludedSet?.has(item.wLower)) continue;
+
+      if (item.wNorm.startsWith(normQuery)) {
+        prefixMatches.push(createOfflineWordEntry(item));
+        if (exactMatches.length + prefixMatches.length >= maxResults) {
+          break;
+        }
+      }
+    }
+
+    return [...exactMatches, ...prefixMatches].slice(0, maxResults);
+  }
+
+  /**
+   * Direction-specific TR->EN candidate search across the cleaned ~85K offline dictionary.
+   * Uses fast substring pre-filter on tLower/tNorm and returns candidate entries whose
+   * Turkish meaning has a sense/word starting with the query (for accurate sense-level grouping).
+   */
+  public searchTurkish(
+    query: string,
+    maxCandidates = 450,
+    extraExcludedSet?: Set<string>
+  ): WordEntry[] {
+    const trimmed = (query || '').trim();
+    if (!trimmed) return [];
+
+    if (!this.isLoaded) {
+      this.load();
+      return [];
+    }
+
+    const queryTrLower = toTurkishLower(trimmed);
+    const normQuery = normalizeForSearch(trimmed);
+    const queryHasTurkish = hasTurkishSpecificChars(trimmed);
+    if (!queryTrLower && !normQuery) return [];
+
+    const isMultiWord = queryTrLower.includes(' ');
+    const queryTokens = queryHasTurkish
+      ? extractTurkishTokens(trimmed)
+      : normQuery.split(' ').filter(Boolean);
+    const firstToken = queryTokens[0] || queryTrLower;
+
+    const results: WordEntry[] = [];
+
+    for (let i = 0; i < this.items.length; i++) {
+      const item = this.items[i];
+      if (PREP_CARD_WORD_SET.has(item.wLower) || extraExcludedSet?.has(item.wLower)) continue;
+
+      if (queryHasTurkish) {
+        if (!item.tLower.includes(firstToken)) continue;
+        const matched = !isMultiWord
+          ? item.tRawTokens.some((tok) => tok.startsWith(queryTrLower))
+          : item.tLower.includes(queryTrLower) ||
+            queryTokens.every((qt) => item.tRawTokens.some((tok) => tok.startsWith(qt)));
+        if (matched) {
+          results.push(createOfflineWordEntry(item));
+          if (results.length >= maxCandidates) break;
+        }
+      } else {
+        if (!item.tNorm.includes(firstToken)) continue;
+        const matched = !isMultiWord
+          ? item.tRawTokens.some((tok) => tok.startsWith(queryTrLower)) ||
+            item.tNormTokens.some((tok) => tok.startsWith(normQuery))
+          : item.tNorm.includes(normQuery) ||
+            queryTokens.every((qt) => item.tNormTokens.some((tok) => tok.startsWith(qt)));
+        if (matched) {
+          results.push(createOfflineWordEntry(item));
+          if (results.length >= maxCandidates) break;
+        }
+      }
+    }
+
+    return results;
+  }
+
+  /**
    * High-speed prefix & word-start search across the cleaned ~85K offline dictionary.
    * Because `this.items` is pre-sorted shortest-first, prefix matches automatically prioritize
    * shorter words first with early termination!
@@ -742,41 +941,49 @@ class ExternalOfflineDictionary {
       return [];
     }
 
-    const queryLower = trimmed.toLowerCase();
-    const queryTrLower = trimmed.toLocaleLowerCase('tr-TR');
+    const queryTrLower = toTurkishLower(trimmed);
     const normQuery = normalizeForSearch(trimmed);
+    const queryHasTurkish = hasTurkishSpecificChars(trimmed);
     if (!normQuery) return [];
 
     const exactMatches: WordEntry[] = [];
     const prefixMatches: WordEntry[] = [];
     const turkishMatches: WordEntry[] = [];
 
-    // 1. O(1) exact English lookup
-    const exactItem = this.byWordMap.get(queryLower);
-    if (
-      exactItem &&
-      !PREP_CARD_WORD_SET.has(exactItem.wLower) &&
-      !extraExcludedSet?.has(exactItem.wLower)
-    ) {
-      exactMatches.push(createOfflineWordEntry(exactItem));
+    // 1. O(1) exact English lookup (only if no Turkish-specific chars)
+    if (!queryHasTurkish) {
+      const exactItem = this.byWordMap.get(normQuery);
+      if (
+        exactItem &&
+        !PREP_CARD_WORD_SET.has(exactItem.wLower) &&
+        !extraExcludedSet?.has(exactItem.wLower)
+      ) {
+        exactMatches.push(createOfflineWordEntry(exactItem));
+      }
     }
 
     const isSingleWord = !normQuery.includes(' ');
-    const queryTokens = isSingleWord ? [normQuery] : normQuery.split(' ').filter(Boolean);
+    const queryTokens = queryHasTurkish
+      ? extractTurkishTokens(trimmed)
+      : normQuery.split(' ').filter(Boolean);
 
     // 2. Scan length-sorted items: shortest English prefix matches are guaranteed to be collected first!
     for (let i = 0; i < this.items.length; i++) {
       const item = this.items[i];
-      if (item.wLower === queryLower) continue;
+      if (!queryHasTurkish && item.wNorm === normQuery) continue;
       if (PREP_CARD_WORD_SET.has(item.wLower) || extraExcludedSet?.has(item.wLower)) continue;
 
-      if (item.wLower.startsWith(queryLower) || item.wNorm.startsWith(normQuery)) {
+      if (!queryHasTurkish && item.wNorm.startsWith(normQuery)) {
         if (prefixMatches.length < maxResults) {
           prefixMatches.push(createOfflineWordEntry(item));
         }
       } else if (turkishMatches.length < maxResults) {
         let matchedTr = false;
-        if (isSingleWord) {
+        if (queryHasTurkish) {
+          matchedTr = isSingleWord
+            ? item.tRawTokens.some((tok) => tok.startsWith(queryTrLower))
+            : queryTokens.every((qt) => item.tRawTokens.some((tok) => tok.startsWith(qt)));
+        } else if (isSingleWord) {
           matchedTr =
             item.tRawTokens.some((tok) => tok.startsWith(queryTrLower)) ||
             item.tNormTokens.some((tok) => tok.startsWith(normQuery));
@@ -811,6 +1018,22 @@ export function searchOfflineDictionary(
   extraExcludedSet?: Set<string>
 ): WordEntry[] {
   return offlineDictionary.search(query, maxResults, extraExcludedSet);
+}
+
+export function searchOfflineDictionaryEnglish(
+  query: string,
+  maxResults = 40,
+  extraExcludedSet?: Set<string>
+): WordEntry[] {
+  return offlineDictionary.searchEnglish(query, maxResults, extraExcludedSet);
+}
+
+export function searchOfflineDictionaryTurkish(
+  query: string,
+  maxCandidates = 450,
+  extraExcludedSet?: Set<string>
+): WordEntry[] {
+  return offlineDictionary.searchTurkish(query, maxCandidates, extraExcludedSet);
 }
 
 export function findExactInOfflineDictionary(

@@ -17,6 +17,7 @@ import {
   Check,
   AlertCircle,
   Shuffle,
+  Home,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { WordEntry } from '../types';
@@ -41,6 +42,7 @@ interface ExercisesViewProps {
   words: WordEntry[];
   onToggleFavorite: (id: string, fallbackEntry?: WordEntry) => void;
   onAddWordsToFavorites: (wordIds: string[], fallbackEntries?: WordEntry[]) => void;
+  onNavigateToDictionary?: () => void;
 }
 
 interface ExerciseStats {
@@ -89,6 +91,7 @@ export const ExercisesView: React.FC<ExercisesViewProps> = ({
   words,
   onToggleFavorite,
   onAddWordsToFavorites,
+  onNavigateToDictionary,
 }) => {
   const [activeMode, setActiveMode] = useState<ExerciseMode | null>(null);
   const activeModeRef = useRef<ExerciseMode | null>(null);
@@ -369,6 +372,13 @@ export const ExercisesView: React.FC<ExercisesViewProps> = ({
     clearSynNotebookFeedback();
     setActiveMode(null);
     setShowSummary(false);
+  };
+
+  const handleReturnHome = () => {
+    handleBackToHub();
+    if (onNavigateToDictionary) {
+      onNavigateToDictionary();
+    }
   };
 
   // Option selection handlers
@@ -893,42 +903,56 @@ export const ExercisesView: React.FC<ExercisesViewProps> = ({
           )}
 
           {/* Action Buttons */}
-          <div className="flex flex-wrap items-center gap-2.5 pt-1">
-            <button
-              type="button"
-              onClick={() => {
-                if (activeMode === 'multiple-choice') startMultipleChoice();
-                else if (activeMode === 'cloze-test') startClozeTest();
-                else startSynonyms();
-              }}
-              className="legacy-btn-green min-h-[44px] px-5 py-2.5 rounded-xl bg-[#388E3C] hover:bg-[#2E7D32] dark:bg-[#4F46E5] dark:hover:bg-[#3F51B5] text-[#FFFFFF] font-semibold text-xs sm:text-sm inline-flex items-center gap-2 transition-all cursor-pointer active:scale-95 whitespace-nowrap"
-            >
-              <RotateCcw width={16} height={16} fill="none" stroke="#FFFFFF" className="w-4 h-4 shrink-0" />
-              <span>{activeMode === 'cloze-test' ? 'Yeni Paragraf / Sonraki Test' : 'Yeni Test Çöz'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleBackToHub}
-              className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[#f8fafc] dark:bg-[#0f172a] hover:bg-[#f1f5f9] dark:hover:bg-[#334155] border border-[#e2e8f0] dark:border-[#334155] text-[#0f172a] dark:text-[#f8fafc] font-semibold text-xs sm:text-sm inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <ArrowLeft width={16} height={16} fill="none" stroke="currentColor" className="w-4 h-4 shrink-0" />
-              <span>Alıştırmalara Dön</span>
-            </button>
-
-            {unsavedMissedEntries.length > 0 && (
+          <div className="space-y-3 pt-1">
+            <div className="flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
-                onClick={() =>
-                  onAddWordsToFavorites(
-                    unsavedMissedEntries.map((e) => e.id),
-                    unsavedMissedEntries
-                  )
-                }
-                className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[#fff1f2] dark:bg-[#4c0519] hover:bg-[#ffe4e6] dark:hover:bg-[#881337] border border-[#fecdd3] dark:border-[#9f1239] text-[#be123c] dark:text-[#fda4af] font-semibold text-xs sm:text-sm inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
+                onClick={() => {
+                  if (activeMode === 'multiple-choice') startMultipleChoice();
+                  else if (activeMode === 'cloze-test') startClozeTest();
+                  else startSynonyms();
+                }}
+                className="legacy-btn-green min-h-[44px] px-5 py-2.5 rounded-xl bg-[#388E3C] hover:bg-[#2E7D32] dark:bg-[#4F46E5] dark:hover:bg-[#3F51B5] text-[#FFFFFF] font-semibold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition-all cursor-pointer active:scale-95 whitespace-nowrap flex-1 sm:flex-initial"
               >
-                <Heart width={15} height={15} fill="#e11d48" stroke="#e11d48" className="w-4 h-4 shrink-0" />
-                <span>Yanlışları Defterime Ekle ({unsavedMissedEntries.length})</span>
+                <RotateCcw width={16} height={16} fill="none" stroke="#FFFFFF" className="w-4 h-4 shrink-0" />
+                <span>{activeMode === 'cloze-test' ? 'Yeni Paragraf / Sonraki Test' : 'Yeni Test Çöz'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleBackToHub}
+                className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[#f8fafc] dark:bg-[#0f172a] hover:bg-[#f1f5f9] dark:hover:bg-[#334155] border border-[#e2e8f0] dark:border-[#334155] text-[#0f172a] dark:text-[#f8fafc] font-semibold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap flex-1 sm:flex-initial"
+              >
+                <ArrowLeft width={16} height={16} fill="none" stroke="currentColor" className="w-4 h-4 shrink-0" />
+                <span>Alıştırmalara Dön</span>
+              </button>
+
+              {unsavedMissedEntries.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onAddWordsToFavorites(
+                      unsavedMissedEntries.map((e) => e.id),
+                      unsavedMissedEntries
+                    )
+                  }
+                  className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[#fff1f2] dark:bg-[#4c0519] hover:bg-[#ffe4e6] dark:hover:bg-[#881337] border border-[#fecdd3] dark:border-[#9f1239] text-[#be123c] dark:text-[#fda4af] font-semibold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap w-full sm:w-auto"
+                >
+                  <Heart width={15} height={15} fill="#e11d48" stroke="#e11d48" className="w-4 h-4 shrink-0" />
+                  <span>Yanlışları Defterime Ekle ({unsavedMissedEntries.length})</span>
+                </button>
+              )}
+            </div>
+
+            {/* Secondary Full-Width Return to Home */}
+            {onNavigateToDictionary && (
+              <button
+                type="button"
+                onClick={handleReturnHome}
+                className="w-full min-h-[44px] py-2.5 px-4 rounded-2xl bg-transparent dark:bg-[#0f172a] hover:bg-[#f1f5f9] dark:hover:bg-[#334155] text-[#334155] dark:text-[#e2e8f0] border border-[#cbd5e1] dark:border-[#475569] font-semibold text-xs sm:text-sm transition-colors cursor-pointer flex items-center justify-center gap-2 active:scale-[0.98]"
+              >
+                <Home width={16} height={16} fill="none" stroke="currentColor" className="w-4 h-4 shrink-0" />
+                <span>Ana Sayfaya Dön</span>
               </button>
             )}
           </div>
@@ -1025,15 +1049,29 @@ export const ExercisesView: React.FC<ExercisesViewProps> = ({
       <div className="max-w-3xl mx-auto space-y-4 pb-24 animate-in fade-in duration-200">
         {/* Top Exam Progress Bar */}
         <div className="bg-[#FFFFFF] dark:bg-[#1E293B] rounded-2xl p-4 border border-[#B4C6A6] dark:border-[#334155] space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={handleBackToHub}
-              className="min-h-[36px] px-2.5 py-1 rounded-xl border border-[#B4C6A6] dark:border-[#334155] text-xs font-semibold text-[#0E2F0E] dark:text-[#F8FAFC] hover:bg-[#E2F0D9] dark:hover:bg-[#0F172A] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <ArrowLeft width={15} height={15} fill="none" stroke="currentColor" className="w-4 h-4" />
-              <span>Alıştırmalar</span>
-            </button>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleBackToHub}
+                className="min-h-[44px] px-3 py-2 rounded-xl bg-transparent dark:bg-[#0f172a] border border-[#cbd5e1] dark:border-[#475569] text-xs font-semibold text-[#334155] dark:text-[#e2e8f0] hover:bg-[#f1f5f9] dark:hover:bg-[#334155] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <ArrowLeft width={15} height={15} fill="none" stroke="currentColor" className="w-4 h-4 shrink-0" />
+                <span>Alıştırmalar</span>
+              </button>
+              {onNavigateToDictionary && (
+                <button
+                  type="button"
+                  onClick={handleReturnHome}
+                  aria-label="Ana Sayfa"
+                  title="Ana Sayfa"
+                  className="min-h-[44px] px-3 py-2 rounded-xl bg-transparent dark:bg-[#0f172a] border border-[#cbd5e1] dark:border-[#475569] text-xs font-semibold text-[#334155] dark:text-[#e2e8f0] hover:bg-[#f1f5f9] dark:hover:bg-[#334155] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Home width={15} height={15} fill="none" stroke="currentColor" className="w-4 h-4 shrink-0" />
+                  <span className="hidden sm:inline">Ana Sayfa</span>
+                </button>
+              )}
+            </div>
 
             <div className="flex items-center gap-3 text-xs font-mono tabular-nums">
               <span className="font-semibold text-[#0E2F0E] dark:text-[#F8FAFC]">
@@ -1236,14 +1274,28 @@ export const ExercisesView: React.FC<ExercisesViewProps> = ({
         {/* Top Cloze Header Bar */}
         <div className="bg-[#ffffff] dark:bg-[#1e293b] rounded-2xl p-4 border border-[#e2e8f0] dark:border-[#334155] shadow-2xs space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={handleBackToHub}
-              className="min-h-[36px] px-2.5 py-1 rounded-xl text-xs font-semibold text-[#475569] dark:text-[#cbd5e1] hover:bg-[#f1f5f9] dark:hover:bg-[#0f172a] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <ArrowLeft width={15} height={15} fill="none" stroke="currentColor" className="w-4 h-4" />
-              <span>Alıştırmalar</span>
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleBackToHub}
+                className="min-h-[44px] px-3 py-2 rounded-xl bg-transparent dark:bg-[#0f172a] border border-[#cbd5e1] dark:border-[#475569] text-xs font-semibold text-[#334155] dark:text-[#e2e8f0] hover:bg-[#f1f5f9] dark:hover:bg-[#334155] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <ArrowLeft width={15} height={15} fill="none" stroke="currentColor" className="w-4 h-4 shrink-0" />
+                <span>Alıştırmalar</span>
+              </button>
+              {onNavigateToDictionary && (
+                <button
+                  type="button"
+                  onClick={handleReturnHome}
+                  aria-label="Ana Sayfa"
+                  title="Ana Sayfa"
+                  className="min-h-[44px] px-3 py-2 rounded-xl bg-transparent dark:bg-[#0f172a] border border-[#cbd5e1] dark:border-[#475569] text-xs font-semibold text-[#334155] dark:text-[#e2e8f0] hover:bg-[#f1f5f9] dark:hover:bg-[#334155] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Home width={15} height={15} fill="none" stroke="currentColor" className="w-4 h-4 shrink-0" />
+                  <span className="hidden sm:inline">Ana Sayfa</span>
+                </button>
+              )}
+            </div>
 
             <div className="flex items-center gap-3 text-xs font-mono tabular-nums">
               <span className="font-semibold text-[#0f172a] dark:text-[#f8fafc]">
@@ -1474,15 +1526,29 @@ export const ExercisesView: React.FC<ExercisesViewProps> = ({
       <div className="max-w-3xl mx-auto space-y-4 pb-24 animate-in fade-in duration-200">
         {/* Top Progress Bar */}
         <div className="bg-[#ffffff] dark:bg-[#1e293b] rounded-2xl p-4 border border-[#e2e8f0] dark:border-[#334155] shadow-2xs space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={handleBackToHub}
-              className="min-h-[36px] px-2.5 py-1 rounded-xl text-xs font-semibold text-[#475569] dark:text-[#cbd5e1] hover:bg-[#f1f5f9] dark:hover:bg-[#0f172a] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <ArrowLeft width={15} height={15} fill="none" stroke="currentColor" className="w-4 h-4" />
-              <span>Alıştırmalar</span>
-            </button>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleBackToHub}
+                className="min-h-[44px] px-3 py-2 rounded-xl bg-transparent dark:bg-[#0f172a] border border-[#cbd5e1] dark:border-[#475569] text-xs font-semibold text-[#334155] dark:text-[#e2e8f0] hover:bg-[#f1f5f9] dark:hover:bg-[#334155] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <ArrowLeft width={15} height={15} fill="none" stroke="currentColor" className="w-4 h-4 shrink-0" />
+                <span>Alıştırmalar</span>
+              </button>
+              {onNavigateToDictionary && (
+                <button
+                  type="button"
+                  onClick={handleReturnHome}
+                  aria-label="Ana Sayfa"
+                  title="Ana Sayfa"
+                  className="min-h-[44px] px-3 py-2 rounded-xl bg-transparent dark:bg-[#0f172a] border border-[#cbd5e1] dark:border-[#475569] text-xs font-semibold text-[#334155] dark:text-[#e2e8f0] hover:bg-[#f1f5f9] dark:hover:bg-[#334155] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Home width={15} height={15} fill="none" stroke="currentColor" className="w-4 h-4 shrink-0" />
+                  <span className="hidden sm:inline">Ana Sayfa</span>
+                </button>
+              )}
+            </div>
 
             <div className="flex items-center gap-3 text-xs font-mono tabular-nums">
               <span className="font-semibold text-[#0f172a] dark:text-[#f8fafc]">

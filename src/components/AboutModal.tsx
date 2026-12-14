@@ -93,14 +93,14 @@ export const AboutModal: React.FC<AboutModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-xl max-h-[90vh] bg-[#FFFFFF] dark:bg-[#1E293B] rounded-3xl p-6 sm:p-8 border-2 border-[#B4C6A6] dark:border-[#334155] overflow-y-auto space-y-5"
+        className="relative w-full max-w-xl max-h-[90vh] bg-[#ffffff] dark:bg-[#1e293b] rounded-3xl p-6 sm:p-8 border-2 border-[#B4C6A6] dark:border-[#334155] overflow-y-auto space-y-5"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Close Button */}
         <button
           type="button"
           onClick={onClose}
-          className="absolute top-5 right-5 p-2 text-[#475569] dark:text-[#94a3b8] hover:text-[#0f172a] dark:hover:text-[#f8fafc] rounded-xl hover:bg-[#f1f5f9] dark:hover:bg-[#0f172a] transition-colors cursor-pointer"
+          className="absolute top-3.5 right-3.5 min-h-[44px] min-w-[44px] flex items-center justify-center text-[#475569] dark:text-[#cbd5e1] hover:text-[#0f172a] dark:hover:text-[#f8fafc] rounded-xl hover:bg-[#f1f5f9] dark:hover:bg-[#334155] transition-colors cursor-pointer"
           title="Kapat"
           aria-label="Kapat"
         >
@@ -108,7 +108,7 @@ export const AboutModal: React.FC<AboutModalProps> = ({
         </button>
 
         {/* Header / Brand info */}
-        <div className="flex items-center gap-3.5 pr-8">
+        <div className="flex items-center gap-3.5 pr-11">
           <AppLogo size={46} />
           <div>
             <div className="flex items-center gap-2">
@@ -256,7 +256,7 @@ export const AboutModal: React.FC<AboutModalProps> = ({
             type="button"
             onClick={onClose}
             style={{ backgroundColor: '#16a34a', color: '#ffffff' }}
-            className="legacy-btn-green w-full sm:w-auto px-6 py-2.5 rounded-xl bg-[#16a34a] hover:bg-[#15803d] text-[#ffffff] font-semibold text-xs shadow-sm transition-all cursor-pointer active:scale-95"
+            className="legacy-btn-green w-full sm:w-auto min-h-[44px] px-6 py-2.5 rounded-xl bg-[#16a34a] hover:bg-[#15803d] text-[#ffffff] font-semibold text-xs sm:text-sm shadow-sm transition-all cursor-pointer active:scale-95"
           >
             Anladım
           </button>

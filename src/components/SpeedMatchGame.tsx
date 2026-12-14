@@ -8,6 +8,7 @@ import {
   Heart,
   CheckCircle2,
   Sparkles,
+  ArrowLeft,
   ArrowRight,
   SlidersHorizontal,
   Flame,
@@ -17,6 +18,7 @@ import {
   TrendingUp,
   Home,
   X,
+  AlertCircle,
 } from 'lucide-react';
 import { WordEntry } from '../types';
 import { speakText } from '../utils/textToSpeech';
@@ -118,6 +120,24 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
   const [gameState, setGameState] = useState<'idle' | 'playing' | 'round_completed'>('idle');
   const gameStateRef = useRef(gameState);
 
+  // Sync live dark/light theme directly from document root so dark/light classes never conflict
+  const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
+    if (typeof document === 'undefined') return false;
+    return document.documentElement.classList.contains('dark');
+  });
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const rootEl = document.documentElement;
+    const syncTheme = () => {
+      setIsDarkMode(rootEl.classList.contains('dark'));
+    };
+    syncTheme();
+    const observer = new MutationObserver(syncTheme);
+    observer.observe(rootEl, { attributes: true, attributeFilter: ['class'] });
+    return () => observer.disconnect();
+  }, []);
+
   useEffect(() => {
     gameStateRef.current = gameState;
   }, [gameState]);
@@ -128,9 +148,25 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
         setGameState('idle');
         return true;
       }
+      if (gameStateRef.current === 'playing') {
+        if (timerRef.current) clearInterval(timerRef.current);
+        setGameState('idle');
+        return true;
+      }
       return false;
     });
   }, []);
+
+  useEffect(() => {
+    if (gameState !== 'round_completed') return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setGameState('idle');
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [gameState]);
 
   // Active board tiles (6 pairs = 6 En tiles and 6 Tr tiles)
   const [enTiles, setEnTiles] = useState<GameTile[]>([]);
@@ -257,6 +293,25 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
   const timeAttackReportedRef = useRef<boolean>(false);
   const isTimeAttackRef = useRef(false);
   isTimeAttackRef.current = gameMode === 'time_attack';
+
+  const handleReturnToGameMenu = useCallback(() => {
+    if (timerRef.current) clearInterval(timerRef.current);
+    if (mismatchTimeoutRef.current) clearTimeout(mismatchTimeoutRef.current);
+    if (justMatchedTimeoutRef.current) clearTimeout(justMatchedTimeoutRef.current);
+    setEnTiles([]);
+    setTrTiles([]);
+    setFirstSelected(null);
+    setSecondSelected(null);
+    setMatchedPairIds(new Set());
+    setGameState('idle');
+  }, []);
+
+  const handleExitToHome = useCallback(() => {
+    handleReturnToGameMenu();
+    if (onNavigateToDictionary) {
+      onNavigateToDictionary();
+    }
+  }, [handleReturnToGameMenu, onNavigateToDictionary]);
 
   // Calculate pool based on active filter
   const getFilteredPool = useCallback(
@@ -777,6 +832,34 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
     handleStartGame(deckFilter, gameMode, currentSetIds);
   };
 
+  // Partition end-of-set words into mistaken words (top card) and error-free correct words (second card)
+  const { mistakenSetWords, correctSetWords } = useMemo(() => {
+    const mistakenIdSet = new Set(roundMistakenWords.map((w) => w.id));
+    const mistakenList: WordEntry[] = [];
+    const correctList: WordEntry[] = [];
+
+    enTiles.forEach((tile) => {
+      if (mistakenIdSet.has(tile.wordObj.id)) {
+        mistakenList.push(tile.wordObj);
+      } else {
+        correctList.push(tile.wordObj);
+      }
+    });
+
+    const seenMistakenIds = new Set(mistakenList.map((w) => w.id));
+    roundMistakenWords.forEach((w) => {
+      if (!seenMistakenIds.has(w.id)) {
+        seenMistakenIds.add(w.id);
+        mistakenList.push(w);
+      }
+    });
+
+    return {
+      mistakenSetWords: mistakenList,
+      correctSetWords: correctList,
+    };
+  }, [enTiles, roundMistakenWords]);
+
   // Dynamic feedback tier strictly driven by mistake count
   const roundFeedback = (() => {
     if (mistakesCount === 0) {
@@ -1157,6 +1240,27 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
       {/* Active Game Arena */}
       {!isFavoritesInsufficient && gameState === 'playing' && (
         <div className="space-y-4">
+          {/* Active Gameplay Top Return Bar for iOS / Full-Screen Navigation */}
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={handleReturnToGameMenu}
+              className="min-h-[44px] px-3.5 py-2 rounded-xl bg-transparent dark:bg-[#0f172a] hover:bg-[#f1f5f9] dark:hover:bg-[#334155] text-[#334155] dark:text-[#e2e8f0] border border-[#cbd5e1] dark:border-[#475569] font-semibold text-xs sm:text-sm inline-flex items-center gap-1.5 transition-colors cursor-pointer active:scale-95 whitespace-nowrap"
+            >
+              <ArrowLeft width={16} height={16} fill="none" stroke="currentColor" className="w-4 h-4 shrink-0" />
+              <span>Oyun Menüsü</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleExitToHome}
+              className="min-h-[44px] px-3.5 py-2 rounded-xl bg-transparent dark:bg-[#0f172a] hover:bg-[#f1f5f9] dark:hover:bg-[#334155] text-[#334155] dark:text-[#e2e8f0] border border-[#cbd5e1] dark:border-[#475569] font-semibold text-xs sm:text-sm inline-flex items-center gap-1.5 transition-colors cursor-pointer active:scale-95 whitespace-nowrap"
+            >
+              <Home width={16} height={16} fill="none" stroke="currentColor" className="w-4 h-4 shrink-0" />
+              <span>Ana Sayfa</span>
+            </button>
+          </div>
+
           {/* Top Live Metrics Dashboard Bar */}
           <div
             className={`bg-[#ffffff] dark:bg-[#1e293b] rounded-2xl sm:rounded-3xl p-3.5 sm:p-4 border transition-all shadow-2xs flex items-center justify-between gap-2 sm:gap-4 ${
@@ -1431,17 +1535,25 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
 
       {/* 3. Dynamic Mistake-Aware Round Summary & Next-Step Modal */}
       {gameState === 'round_completed' && (
-        <div className="preplingo-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="relative w-full max-w-md max-h-[90vh] overflow-y-auto bg-[#FFFFFF] dark:bg-[#1E293B] rounded-3xl p-5 sm:p-7 border-2 border-[#B4C6A6] dark:border-[#334155] text-center space-y-5">
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setGameState('idle')}
+          className="preplingo-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative w-full max-w-md max-h-[90vh] overflow-y-auto bg-[#ffffff] dark:bg-[#1e293b] rounded-3xl p-5 sm:p-7 border-2 border-[#B4C6A6] dark:border-[#334155] text-center space-y-5"
+          >
             {/* Subtle Close Button to return to deck/mode settings */}
             <button
               type="button"
               onClick={() => setGameState('idle')}
               aria-label="Kapat"
               title="Kapat"
-              className="absolute top-4 right-4 p-2 rounded-xl text-[#64748b] dark:text-[#94a3b8] hover:text-[#0f172a] dark:hover:text-[#f8fafc] hover:bg-[#f1f5f9] dark:hover:bg-[#334155] transition-colors cursor-pointer"
+              className="absolute top-3 right-3 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-[#475569] dark:text-[#cbd5e1] hover:text-[#0f172a] dark:hover:text-[#f8fafc] hover:bg-[#f1f5f9] dark:hover:bg-[#334155] transition-colors cursor-pointer"
             >
-              <X width={18} height={18} fill="none" stroke="currentColor" className="w-4.5 h-4.5" />
+              <X width={20} height={20} fill="none" stroke="currentColor" className="w-5 h-5" />
             </button>
 
             {/* Dynamic Celebration / Feedback Icon */}
@@ -1584,79 +1696,212 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
               </div>
             )}
 
-            {/* End-of-Set Word List with Smart Defterim Status & Quick Save */}
-            {enTiles.length > 0 && (
-              <div className="p-3 rounded-2xl bg-[#f8fafc] dark:bg-[#0f172a] border border-[#e2e8f0] dark:border-[#334155] text-left space-y-2">
-                <div className="flex items-center justify-between gap-2 px-0.5">
-                  <span className="text-[11px] font-bold text-[#475569] dark:text-[#94a3b8] uppercase tracking-wider">
-                    Bu Setteki Kelimeler ({enTiles.length})
-                  </span>
-                </div>
-                <ul className="divide-y divide-[#e2e8f0] dark:divide-[#1e293b] rounded-xl bg-[#ffffff] dark:bg-[#1e293b] border border-[#e2e8f0] dark:border-[#334155] overflow-hidden">
-                  {enTiles.map((tile) => {
-                    const word = tile.wordObj;
-                    const trDisplay =
-                      (word.trMeaning || word.meaning || '').trim() || tile.text;
-                    const isJustAdded = newlyAddedWordIds.has(word.id);
-                    const isAlreadySaved = !isJustAdded && isWordAlreadyInNotebook(word);
-
-                    return (
-                      <li
-                        key={tile.pairId}
-                        className="flex items-center justify-between gap-2.5 px-2.5 py-2"
+            {/* End-of-Set Categorized Word Lists: Mistaken Words Card (Top) & Correct Words Card (Bottom) */}
+            {(mistakenSetWords.length > 0 || correctSetWords.length > 0) && (
+              <div className="space-y-3.5 text-left">
+                {/* 1. Mistaken Words Frame (Only displayed when at least 1 mistake occurred) */}
+                {mistakesCount > 0 && mistakenSetWords.length > 0 && (
+                  <div
+                    className={`p-3.5 rounded-2xl border-2 space-y-2.5 ${
+                      isDarkMode
+                        ? 'bg-[#2a1519] border-[#f87171]'
+                        : 'bg-[#fef2f2] border-[#fca5a5]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 px-0.5">
+                      <span
+                        className={`text-xs font-extrabold uppercase tracking-wider flex items-center gap-1.5 ${
+                          isDarkMode ? 'text-[#fecaca]' : 'text-[#991b1b]'
+                        }`}
                       >
-                        <div className="min-w-0 flex-1">
-                          <div className="text-xs sm:text-sm font-bold font-['Outfit'] text-[#0f172a] dark:text-[#f8fafc] truncate">
-                            {word.word}
-                          </div>
-                          <div className="text-[11px] sm:text-xs text-[#475569] dark:text-[#94a3b8] truncate">
-                            {trDisplay}
-                          </div>
-                        </div>
+                        <AlertCircle
+                          width={15}
+                          height={15}
+                          fill="none"
+                          stroke={isDarkMode ? '#f87171' : '#dc2626'}
+                          className="w-4 h-4 shrink-0"
+                        />
+                        <span>Hata Yapılan Kelimeler ({mistakenSetWords.length})</span>
+                      </span>
+                    </div>
 
-                        <div className="shrink-0">
-                          {isJustAdded ? (
-                            <span className="inline-flex items-center justify-center px-2.5 py-1 rounded-lg bg-[#ecfdf5] dark:bg-[#022c22] text-[#15803d] dark:text-[#6ee7b7] border border-[#a7f3d0] dark:border-[#065f46] text-[11px] font-bold whitespace-nowrap select-none">
-                              Eklendi ✓
-                            </span>
-                          ) : isAlreadySaved ? (
-                            <span className="inline-flex items-center justify-center px-2.5 py-1 rounded-lg bg-[#ecfdf5] dark:bg-[#022c22] text-[#15803d] dark:text-[#6ee7b7] border border-[#a7f3d0] dark:border-[#065f46] text-[11px] font-bold whitespace-nowrap select-none">
-                              Defterde ✓
-                            </span>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => handleAddSingleWordToNotebook(word)}
-                              className="inline-flex items-center justify-center px-2.5 py-1 rounded-lg bg-[#f0fdf4] dark:bg-[#064e3b]/60 hover:bg-[#dcfce7] dark:hover:bg-[#065f46] active:scale-95 text-[#15803d] dark:text-[#6ee7b7] border border-[#86efac] dark:border-[#10b981]/50 text-[11px] font-bold whitespace-nowrap transition-all cursor-pointer"
-                            >
-                              + Deftere Ekle
-                            </button>
-                          )}
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
-            )}
-
-            {/* Compact Preview of Mistaken Words (when mistakes >= 1) */}
-            {mistakesCount > 0 && roundMistakenWords.length > 0 && (
-              <div className="p-3 rounded-2xl bg-[#fff1f2] dark:bg-[#0f172a] border border-[#fecdd3] dark:border-[#334155] text-left space-y-2">
-                <span className="text-[11px] font-bold text-[#be123c] dark:text-[#fda4af] flex items-center gap-1.5">
-                  <Heart width={13} height={13} fill="#f43f5e" stroke="#e11d48" className="w-3.5 h-3.5 shrink-0" />
-                  <span>Zorlandığın Kelimeler:</span>
-                </span>
-                <div className="flex flex-wrap gap-1.5">
-                  {roundMistakenWords.map((word) => (
-                    <span
-                      key={word.id}
-                      className="px-2.5 py-1 rounded-xl bg-[#ffffff] dark:bg-[#1e293b] border border-[#fecdd3] dark:border-[#334155] text-xs font-semibold text-[#0f172a] dark:text-[#f8fafc]"
+                    <ul
+                      className={`divide-y rounded-xl border overflow-hidden ${
+                        isDarkMode
+                          ? 'bg-[#201014] border-[#f87171]/50 divide-[#7f1d1d]'
+                          : 'bg-[#fff8f8] border-[#fca5a5] divide-[#fecaca]'
+                      }`}
                     >
-                      {word.word}
-                    </span>
-                  ))}
-                </div>
+                      {mistakenSetWords.map((word) => {
+                        const trDisplay = (word.trMeaning || word.meaning || '').trim();
+                        const isJustAdded = newlyAddedWordIds.has(word.id);
+                        const isAlreadySaved = !isJustAdded && isWordAlreadyInNotebook(word);
+
+                        return (
+                          <li
+                            key={`mistaken_${word.id}`}
+                            className="flex items-center justify-between gap-2.5 px-3 py-2.5"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div
+                                className={`text-xs sm:text-sm font-bold font-['Outfit'] leading-snug break-words ${
+                                  isDarkMode ? 'text-[#fecaca]' : 'text-[#991b1b]'
+                                }`}
+                              >
+                                {word.word}
+                              </div>
+                              <div
+                                className={`text-[11px] sm:text-xs leading-snug line-clamp-2 ${
+                                  isDarkMode ? 'text-[#e5e7eb]' : 'text-[#374151]'
+                                }`}
+                              >
+                                {trDisplay}
+                              </div>
+                            </div>
+
+                            <div className="shrink-0">
+                              {isJustAdded ? (
+                                <span
+                                  className={`inline-flex items-center justify-center min-h-[34px] px-2.5 py-1 rounded-lg border text-[11px] font-bold whitespace-nowrap select-none ${
+                                    isDarkMode
+                                      ? 'bg-[#064e3b] text-[#6ee7b7] border-[#34d399]'
+                                      : 'bg-[#dcfce7] text-[#166534] border-[#86efac]'
+                                  }`}
+                                >
+                                  Eklendi ✓
+                                </span>
+                              ) : isAlreadySaved ? (
+                                <span
+                                  className={`inline-flex items-center justify-center min-h-[34px] px-2.5 py-1 rounded-lg border text-[11px] font-bold whitespace-nowrap select-none ${
+                                    isDarkMode
+                                      ? 'bg-[#064e3b] text-[#6ee7b7] border-[#34d399]'
+                                      : 'bg-[#dcfce7] text-[#166534] border-[#86efac]'
+                                  }`}
+                                >
+                                  Defterde ✓
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => handleAddSingleWordToNotebook(word)}
+                                  className={`inline-flex items-center justify-center min-h-[34px] px-2.5 py-1 rounded-lg border text-[11px] font-bold whitespace-nowrap transition-all active:scale-95 cursor-pointer ${
+                                    isDarkMode
+                                      ? 'bg-[#047857] hover:bg-[#059669] text-[#ffffff] border-[#34d399]'
+                                      : 'bg-[#ffffff] hover:bg-[#dcfce7] text-[#15803d] border-[#16a34a]'
+                                  }`}
+                                >
+                                  + Deftere Ekle
+                                </button>
+                              )}
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                )}
+
+                {/* 2. Correct (Error-Free) Words Frame */}
+                {correctSetWords.length > 0 && (
+                  <div
+                    className={`p-3.5 rounded-2xl border-2 space-y-2.5 ${
+                      isDarkMode
+                        ? 'bg-[#1f2937] border-[#34d399]'
+                        : 'bg-[#f8fafc] border-[#86efac]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 px-0.5">
+                      <span
+                        className={`text-xs font-extrabold uppercase tracking-wider flex items-center gap-1.5 ${
+                          isDarkMode ? 'text-[#6ee7b7]' : 'text-[#166534]'
+                        }`}
+                      >
+                        <CheckCircle2
+                          width={15}
+                          height={15}
+                          fill="none"
+                          stroke={isDarkMode ? '#34d399' : '#16a34a'}
+                          className="w-4 h-4 shrink-0"
+                        />
+                        <span>Doğru Bilinen Kelimeler ({correctSetWords.length})</span>
+                      </span>
+                    </div>
+
+                    <ul
+                      className={`divide-y rounded-xl border overflow-hidden ${
+                        isDarkMode
+                          ? 'bg-[#1e293b] border-[#475569] divide-[#334155]'
+                          : 'bg-[#ffffff] border-[#bbf7d0] divide-[#e2e8f0]'
+                      }`}
+                    >
+                      {correctSetWords.map((word) => {
+                        const trDisplay = (word.trMeaning || word.meaning || '').trim();
+                        const isJustAdded = newlyAddedWordIds.has(word.id);
+                        const isAlreadySaved = !isJustAdded && isWordAlreadyInNotebook(word);
+
+                        return (
+                          <li
+                            key={`correct_${word.id}`}
+                            className="flex items-center justify-between gap-2.5 px-3 py-2.5"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div
+                                className={`text-xs sm:text-sm font-bold font-['Outfit'] leading-snug break-words ${
+                                  isDarkMode ? 'text-[#ffffff]' : 'text-[#0f172a]'
+                                }`}
+                              >
+                                {word.word}
+                              </div>
+                              <div
+                                className={`text-[11px] sm:text-xs leading-snug line-clamp-2 ${
+                                  isDarkMode ? 'text-[#cbd5e1]' : 'text-[#334155]'
+                                }`}
+                              >
+                                {trDisplay}
+                              </div>
+                            </div>
+
+                            <div className="shrink-0">
+                              {isJustAdded ? (
+                                <span
+                                  className={`inline-flex items-center justify-center min-h-[34px] px-2.5 py-1 rounded-lg border text-[11px] font-bold whitespace-nowrap select-none ${
+                                    isDarkMode
+                                      ? 'bg-[#064e3b] text-[#6ee7b7] border-[#34d399]'
+                                      : 'bg-[#dcfce7] text-[#166534] border-[#86efac]'
+                                  }`}
+                                >
+                                  Eklendi ✓
+                                </span>
+                              ) : isAlreadySaved ? (
+                                <span
+                                  className={`inline-flex items-center justify-center min-h-[34px] px-2.5 py-1 rounded-lg border text-[11px] font-bold whitespace-nowrap select-none ${
+                                    isDarkMode
+                                      ? 'bg-[#064e3b] text-[#6ee7b7] border-[#34d399]'
+                                      : 'bg-[#dcfce7] text-[#166534] border-[#86efac]'
+                                  }`}
+                                >
+                                  Defterde ✓
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => handleAddSingleWordToNotebook(word)}
+                                  className={`inline-flex items-center justify-center min-h-[34px] px-2.5 py-1 rounded-lg border text-[11px] font-bold whitespace-nowrap transition-all active:scale-95 cursor-pointer ${
+                                    isDarkMode
+                                      ? 'bg-[#047857] hover:bg-[#059669] text-[#ffffff] border-[#34d399]'
+                                      : 'bg-[#ffffff] hover:bg-[#dcfce7] text-[#15803d] border-[#16a34a]'
+                                  }`}
+                                >
+                                  + Deftere Ekle
+                                </button>
+                              )}
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                )}
               </div>
             )}
 
@@ -1673,20 +1918,30 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
                     type="button"
                     onClick={handleAddMistakesAndNextSet}
                     style={{ backgroundColor: '#16a34a', color: '#ffffff' }}
-                    className="legacy-btn-green w-full py-3.5 px-4 bg-[#16a34a] hover:bg-[#15803d] active:scale-95 text-[#ffffff] font-bold text-xs sm:text-sm rounded-2xl shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
+                    className="legacy-btn-green w-full min-h-[44px] py-3.5 px-4 bg-[#16a34a] hover:bg-[#15803d] active:scale-95 text-[#ffffff] font-bold text-xs sm:text-sm rounded-2xl shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <Heart width={16} height={16} fill="#ffffff" stroke="#ffffff" className="w-4 h-4 shrink-0" />
                     <span>Hatalı Kelimeleri Defterime Ekle ve Yeni Sete Geç</span>
                   </button>
 
-                  {/* Secondary Action: Continue with Different Words without Adding */}
+                  {/* Secondary Continuation Action: Continue with Different Words without Adding */}
                   <button
                     type="button"
                     onClick={handleStartFreshNextSet}
-                    className="w-full py-3 px-4 bg-[#f8fafc] dark:bg-[#0f172a] hover:bg-[#f1f5f9] dark:hover:bg-[#334155] text-[#0f172a] dark:text-[#f8fafc] border border-[#e2e8f0] dark:border-[#334155] font-bold text-xs sm:text-sm rounded-2xl transition-colors cursor-pointer flex items-center justify-center gap-2"
+                    className="w-full min-h-[44px] py-3 px-4 bg-[#f8fafc] dark:bg-[#0f172a] hover:bg-[#f1f5f9] dark:hover:bg-[#334155] text-[#0f172a] dark:text-[#f8fafc] border border-[#e2e8f0] dark:border-[#334155] font-bold text-xs sm:text-sm rounded-2xl transition-colors cursor-pointer flex items-center justify-center gap-2"
                   >
                     <ArrowRight width={16} height={16} fill="none" stroke="#16a34a" className="w-4 h-4 shrink-0" />
                     <span>Farklı Kelimelerle Devam Et</span>
+                  </button>
+
+                  {/* Calm Outline Return to Home */}
+                  <button
+                    type="button"
+                    onClick={handleExitToHome}
+                    className="w-full min-h-[44px] py-2.5 px-4 rounded-2xl bg-transparent dark:bg-[#0f172a] hover:bg-[#f1f5f9] dark:hover:bg-[#334155] text-[#334155] dark:text-[#e2e8f0] border border-[#cbd5e1] dark:border-[#475569] font-semibold text-xs sm:text-sm transition-colors cursor-pointer flex items-center justify-center gap-2 active:scale-[0.98]"
+                  >
+                    <Home width={16} height={16} fill="none" stroke="currentColor" className="w-4 h-4 shrink-0" />
+                    <span>Ana Sayfaya Dön</span>
                   </button>
                 </div>
               ) : (
@@ -1696,31 +1951,20 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
                     type="button"
                     onClick={handleStartFreshNextSet}
                     style={{ backgroundColor: '#16a34a', color: '#ffffff' }}
-                    className="legacy-btn-green w-full py-3.5 px-4 bg-[#16a34a] hover:bg-[#15803d] active:scale-95 text-[#ffffff] font-bold text-xs sm:text-sm rounded-2xl shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
+                    className="legacy-btn-green w-full min-h-[44px] py-3.5 px-4 bg-[#16a34a] hover:bg-[#15803d] active:scale-95 text-[#ffffff] font-bold text-xs sm:text-sm rounded-2xl shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <ArrowRight width={16} height={16} fill="none" stroke="#ffffff" className="w-4 h-4 shrink-0" />
                     <span>Yeni Set ile Devam Et</span>
                   </button>
 
-                  {/* Secondary Action (0 mistakes): End Game & Return to Home (Dictionary Tab) */}
+                  {/* Calm Outline Return to Home */}
                   <button
                     type="button"
-                    onClick={() => {
-                      if (timerRef.current) clearInterval(timerRef.current);
-                      setEnTiles([]);
-                      setTrTiles([]);
-                      setFirstSelected(null);
-                      setSecondSelected(null);
-                      setMatchedPairIds(new Set());
-                      setGameState('idle');
-                      if (onNavigateToDictionary) {
-                        onNavigateToDictionary();
-                      }
-                    }}
-                    className="w-full py-3 px-4 bg-[#f8fafc] dark:bg-[#0f172a] hover:bg-[#f1f5f9] dark:hover:bg-[#334155] text-[#0f172a] dark:text-[#f8fafc] border border-[#e2e8f0] dark:border-[#334155] font-bold text-xs sm:text-sm rounded-2xl transition-colors cursor-pointer flex items-center justify-center gap-2"
+                    onClick={handleExitToHome}
+                    className="w-full min-h-[44px] py-2.5 px-4 rounded-2xl bg-transparent dark:bg-[#0f172a] hover:bg-[#f1f5f9] dark:hover:bg-[#334155] text-[#334155] dark:text-[#e2e8f0] border border-[#cbd5e1] dark:border-[#475569] font-semibold text-xs sm:text-sm transition-colors cursor-pointer flex items-center justify-center gap-2 active:scale-[0.98]"
                   >
-                    <Home width={16} height={16} fill="none" stroke="#16a34a" className="w-4 h-4 shrink-0" />
-                    <span>Oyunu Bitir ve Ana Sayfaya Dön</span>
+                    <Home width={16} height={16} fill="none" stroke="currentColor" className="w-4 h-4 shrink-0" />
+                    <span>Ana Sayfaya Dön</span>
                   </button>
                 </div>
               )}

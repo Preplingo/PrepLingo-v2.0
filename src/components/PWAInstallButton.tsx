@@ -62,6 +62,17 @@ export const PWAInstallButton: React.FC = () => {
     };
   }, []);
 
+  useEffect(() => {
+    if (!showIOSGuide) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowIOSGuide(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [showIOSGuide]);
+
   if (isStandalone) return null;
   if (!deferredPrompt && !isIOS) return null;
 
@@ -104,19 +115,20 @@ export const PWAInstallButton: React.FC = () => {
             onClick={() => setShowIOSGuide(false)}
           >
             <div
-              className="relative w-full max-w-sm bg-[#FFFFFF] dark:bg-[#1E293B] rounded-3xl p-6 border-2 border-[#B4C6A6] dark:border-[#334155] space-y-4"
+              className="relative w-full max-w-sm bg-[#ffffff] dark:bg-[#1e293b] rounded-3xl p-6 border-2 border-[#B4C6A6] dark:border-[#334155] space-y-4"
               onClick={(e) => e.stopPropagation()}
             >
               <button
                 type="button"
                 onClick={() => setShowIOSGuide(false)}
-                className="absolute top-4 right-4 p-1.5 text-[#475569] dark:text-[#94a3b8] hover:text-[#0f172a] dark:hover:text-[#f8fafc] rounded-xl hover:bg-[#f1f5f9] dark:hover:bg-[#0f172a] transition-colors cursor-pointer"
+                className="absolute top-3 right-3 min-h-[44px] min-w-[44px] flex items-center justify-center text-[#475569] dark:text-[#cbd5e1] hover:text-[#0f172a] dark:hover:text-[#f8fafc] rounded-xl hover:bg-[#f1f5f9] dark:hover:bg-[#334155] transition-colors cursor-pointer"
                 aria-label="Kapat"
+                title="Kapat"
               >
                 <X width={20} height={20} stroke="currentColor" fill="none" className="w-5 h-5" />
               </button>
 
-              <div className="flex items-center gap-3 pr-6">
+              <div className="flex items-center gap-3 pr-10">
                 <div className="w-10 h-10 rounded-2xl bg-[#ecfdf5] dark:bg-[#064e3b] border border-[#a7f3d0] dark:border-[#059669] flex items-center justify-center text-[#16a34a] dark:text-[#34d399] shrink-0">
                   <Smartphone width={20} height={20} stroke="currentColor" fill="none" className="w-5 h-5" />
                 </div>
@@ -149,7 +161,7 @@ export const PWAInstallButton: React.FC = () => {
                 type="button"
                 onClick={() => setShowIOSGuide(false)}
                 style={{ backgroundColor: '#16a34a', color: '#ffffff' }}
-                className="legacy-btn-green w-full py-2.5 rounded-xl bg-[#16a34a] hover:bg-[#15803d] text-[#ffffff] font-semibold text-xs transition-all cursor-pointer"
+                className="legacy-btn-green w-full min-h-[44px] py-2.5 rounded-xl bg-[#16a34a] hover:bg-[#15803d] text-[#ffffff] font-semibold text-xs sm:text-sm transition-all cursor-pointer"
               >
                 Anladım
               </button>

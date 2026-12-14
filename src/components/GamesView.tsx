@@ -39,7 +39,7 @@ export const GamesView: React.FC<GamesViewProps> = ({
           type="button"
           onClick={() => setGameMode('speed-match')}
           style={gameMode === 'speed-match' ? { backgroundColor: '#16a34a', color: '#ffffff' } : undefined}
-          className={`flex-1 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+          className={`flex-1 min-h-[44px] py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
             gameMode === 'speed-match'
               ? 'legacy-btn-green bg-[#16a34a] text-[#ffffff] shadow-sm'
               : 'text-[#475569] dark:text-[#94a3b8] hover:text-[#0f172a] dark:hover:text-[#f8fafc]'
@@ -59,7 +59,7 @@ export const GamesView: React.FC<GamesViewProps> = ({
           type="button"
           onClick={() => setGameMode('speaking-check')}
           style={gameMode === 'speaking-check' ? { backgroundColor: '#16a34a', color: '#ffffff' } : undefined}
-          className={`flex-1 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+          className={`flex-1 min-h-[44px] py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
             gameMode === 'speaking-check'
               ? 'legacy-btn-green bg-[#16a34a] text-[#ffffff] shadow-sm'
               : 'text-[#475569] dark:text-[#94a3b8] hover:text-[#0f172a] dark:hover:text-[#f8fafc]'
@@ -90,7 +90,11 @@ export const GamesView: React.FC<GamesViewProps> = ({
           onAddWordsToFavorites={onAddWordsToFavorites}
         />
       ) : (
-        <SpeakingPractice words={words} initialWordId={initialWordId} />
+        <SpeakingPractice
+          words={words}
+          initialWordId={initialWordId}
+          onNavigateToDictionary={onNavigateToDictionary}
+        />
       )}
     </div>
   );

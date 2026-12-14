@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { X, Plus } from 'lucide-react';
 import { WordEntry, CefrLevel, PartOfSpeech } from '../types';
 
@@ -18,6 +18,17 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({ isOpen, onClose, onA
   const [trExample, setTrExample] = useState('');
   const [academicNote, setAcademicNote] = useState('');
   const [collocationsText, setCollocationsText] = useState('');
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -50,23 +61,33 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({ isOpen, onClose, onA
   };
 
   return (
-    <div className="preplingo-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="bg-[#FFFFFF] dark:bg-[#1E293B] rounded-3xl w-full max-w-lg overflow-hidden border-2 border-[#B4C6A6] dark:border-[#334155] space-y-4 max-h-[90vh] flex flex-col">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="add-word-modal-title"
+      onClick={onClose}
+      className="preplingo-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="bg-[#ffffff] dark:bg-[#1e293b] rounded-3xl w-full max-w-lg overflow-hidden border-2 border-[#B4C6A6] dark:border-[#334155] space-y-4 max-h-[90vh] flex flex-col"
+      >
         {/* Modal Header */}
-        <div className="px-6 py-4 border-b border-[#f1f5f9] dark:border-[#334155] flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-[#ecfdf5] dark:bg-[#064e3b] text-[#16a34a] dark:text-[#34d399] flex items-center justify-center">
+        <div className="px-6 py-4 border-b border-[#f1f5f9] dark:border-[#334155] flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-[#ecfdf5] dark:bg-[#064e3b] text-[#16a34a] dark:text-[#34d399] flex items-center justify-center shrink-0">
               <Plus width={16} height={16} stroke="currentColor" fill="none" className="w-4 h-4" />
             </div>
-            <h3 className="text-base font-bold text-[#0f172a] dark:text-[#f8fafc]">
+            <h3 id="add-word-modal-title" className="text-base font-bold text-[#0f172a] dark:text-[#f8fafc] truncate">
               Yeni Hazırlık Kelimesi Ekle
             </h3>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1 rounded-lg text-[#475569] dark:text-[#94a3b8] hover:text-[#0f172a] dark:hover:text-[#f8fafc] transition-colors cursor-pointer"
+            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-[#475569] dark:text-[#cbd5e1] hover:text-[#0f172a] dark:hover:text-[#f8fafc] hover:bg-[#f1f5f9] dark:hover:bg-[#334155] transition-colors cursor-pointer shrink-0"
             title="Kapat"
+            aria-label="Kapat"
           >
             <X width={20} height={20} stroke="currentColor" fill="none" className="w-5 h-5" />
           </button>
@@ -213,14 +234,14 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({ isOpen, onClose, onA
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 text-xs font-semibold text-[#475569] dark:text-[#94a3b8] hover:bg-[#f1f5f9] dark:hover:bg-[#0f172a] rounded-xl transition-colors cursor-pointer"
+              className="min-h-[44px] px-4 py-2 text-xs sm:text-sm font-semibold text-[#334155] dark:text-[#e2e8f0] bg-transparent dark:bg-[#0f172a] border border-[#cbd5e1] dark:border-[#475569] hover:bg-[#f1f5f9] dark:hover:bg-[#334155] rounded-xl transition-colors cursor-pointer"
             >
               İptal
             </button>
             <button
               type="submit"
               style={{ backgroundColor: '#16a34a', color: '#ffffff' }}
-              className="legacy-btn-green px-5 py-2.5 bg-[#16a34a] hover:bg-[#15803d] active:scale-95 text-[#ffffff] font-semibold text-xs rounded-xl shadow-sm transition-all flex items-center gap-1.5 cursor-pointer"
+              className="legacy-btn-green min-h-[44px] px-5 py-2.5 bg-[#16a34a] hover:bg-[#15803d] active:scale-95 text-[#ffffff] font-semibold text-xs sm:text-sm rounded-xl shadow-sm transition-all flex items-center gap-1.5 cursor-pointer"
             >
               <Plus width={16} height={16} stroke="#ffffff" fill="none" className="w-4 h-4" />
               <span>Kelimeyi Kaydet</span>

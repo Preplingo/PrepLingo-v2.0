@@ -21,20 +21,35 @@ import {
   WifiOff
 } from 'lucide-react';
 import { WordEntry, CefrFilter, PosFilter, WordStatus } from '../types';
-import { fastMatchWord, getWordSearchIndex, normalizeForSearch } from '../utils/turkishSearch';
+import {
+  getWordSearchIndex,
+  normalizeForSearch,
+  toTurkishLower,
+  hasTurkishSpecificChars,
+} from '../utils/turkishSearch';
 import { speakText } from '../utils/textToSpeech';
 import { registerBackHandler, notifyOverlayOpened } from '../utils/backButtonGuard';
 import { getCefrBadgeClass, getPosBadgeClass, getPosTurkishLabel } from '../utils/themeBadges';
 import { VerbConjugationBadge } from '../utils/verbConjugation';
 import {
   offlineDictionary,
-  searchOfflineDictionary,
+  searchOfflineDictionaryEnglish,
+  searchOfflineDictionaryTurkish,
   ensureOfflineDictionaryLoaded,
   PREP_CARD_WORD_SET,
 } from '../data/offlineDictionaryLoader';
 import { lookupOnlineDictionary, getCachedOnlineWord } from '../utils/onlineDictionary';
 import { compareWordsAlphabetically } from '../data/initialWords';
 import { findDidYouMeanSuggestions } from '../utils/didYouMean';
+import {
+  detectSearchDirection,
+  buildTurkishGroupedResults,
+  rankEnglishResults,
+  SearchDirection,
+  TurkishGroupedRow,
+} from '../utils/dictionarySearchEngine';
+import { DailyDiscoveryCards } from './DailyDiscoveryCards';
+import { DictionaryWordDetailModal } from './DictionaryWordDetailModal';
 
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
 
@@ -48,48 +63,10 @@ const matchesPartOfSpeechFilter = (item: WordEntry, filter: PosFilter): boolean 
   return false;
 };
 
-const getSearchMatchPriority = (
-  item: WordEntry,
-  queryLower: string,
-  normQuery: string
-): number => {
-  const index = getWordSearchIndex(item);
-  const queryTrLower = queryLower.toLocaleLowerCase('tr-TR');
-
-  // 1. Exact English word match
-  if (index.wordLower === queryLower) return 100;
-  if (normQuery && index.wordNorm === normQuery) return 95;
-
-  // 2. English word prefix (startsWith) match
-  if (index.wordLower.startsWith(queryLower)) return 85;
-  if (normQuery && index.wordNorm.startsWith(normQuery)) return 80;
-
-  // 3. Turkish meaning exact sense or word-start match
-  if (
-    index.meaningSensesLower.some((s) => s === queryTrLower) ||
-    (normQuery && index.meaningSensesNorm.some((s) => s === normQuery))
-  ) {
-    return 70;
-  }
-  if (
-    index.meaningSensesLower.some((s) => s.startsWith(queryTrLower)) ||
-    (normQuery && index.meaningSensesNorm.some((s) => s.startsWith(normQuery)))
-  ) {
-    return 65;
-  }
-  if (
-    index.meaningRawTokens.some((t) => t.startsWith(queryTrLower)) ||
-    (normQuery && index.meaningNormTokens.some((t) => t.startsWith(normQuery)))
-  ) {
-    return 60;
-  }
-
-  return 0;
-};
-
 interface DictionaryViewProps {
   words: WordEntry[];
   onToggleFavorite: (id: string, fallbackEntry?: WordEntry) => void;
+  onAddWordsToFavorites?: (wordIds: string[], fallbackEntries?: WordEntry[]) => void;
   onUpdateStatus?: (id: string, status: WordStatus) => void;
   onPracticeWord?: (word: WordEntry) => void;
 }
@@ -107,6 +84,7 @@ const getPosAbbr = (pos: string) => {
 export const DictionaryView: React.FC<DictionaryViewProps> = ({
   words,
   onToggleFavorite,
+  onAddWordsToFavorites,
   onUpdateStatus,
   onPracticeWord,
 }) => {
@@ -152,13 +130,36 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
   const [expandedDirCardId, setExpandedDirCardId] = useState<string | null>(null);
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [manualDirection, setManualDirection] = useState<SearchDirection | null>(null);
   const [cefrFilter, setCefrFilter] = useState<CefrFilter>('Tümü');
   const [posFilter, setPosFilter] = useState<PosFilter>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'ogrenildi' | 'calisiliyor'>('all');
-  const [expandedCardId, setExpandedCardId] = useState<string | null>(null);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
 
-  // Tier 3 Online Dictionary Fallback states
+  // Live dark/light mode tracking for high-contrast split table & modal rendering
+  const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
+    if (typeof document === 'undefined') return false;
+    return document.documentElement.classList.contains('dark');
+  });
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const rootEl = document.documentElement;
+    const syncTheme = () => setIsDarkMode(rootEl.classList.contains('dark'));
+    syncTheme();
+    const observer = new MutationObserver(syncTheme);
+    observer.observe(rootEl, { attributes: true, attributeFilter: ['class'] });
+    return () => observer.disconnect();
+  }, []);
+
+  // Detail modal state (supports both EN->TR single words and TR->EN grouped English synonyms)
+  const [detailModalState, setDetailModalState] = useState<{
+    word: WordEntry;
+    groupLabel?: string;
+    siblingWords?: WordEntry[];
+  } | null>(null);
+
+  // Tier 3 Online Dictionary Fallback states (EN->TR only)
   const [onlineResults, setOnlineResults] = useState<WordEntry[]>([]);
   const [isOnlineLoading, setIsOnlineLoading] = useState(false);
   const [onlineErrorReason, setOnlineErrorReason] = useState<'offline' | 'not_found' | 'network_error' | null>(null);
@@ -168,19 +169,33 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
   const [searchSubmitCount, setSearchSubmitCount] = useState(0);
   const forceImmediateRef = useRef(false);
 
-  // Progressive batch rendering for scaling smoothly to 1000+ words
+  // Progressive batch rendering & floating live results overlay state
   const [visibleBatchCount, setVisibleBatchCount] = useState(30);
+  const [activeRowIndex, setActiveRowIndex] = useState<number>(-1);
+  const [isFloatingOpen, setIsFloatingOpen] = useState<boolean>(false);
 
-  // Autocomplete dropdown & keyboard friendly states
-  const [isInputFocused, setIsInputFocused] = useState(false);
-  const [showSuggestions, setShowSuggestions] = useState(false);
-  const [activeSuggestionIndex, setActiveSuggestionIndex] = useState<number>(-1);
-  const [highlightedWordId, setHighlightedWordId] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const dropdownRef = useRef<HTMLDivElement>(null);
+  const searchFormRef = useRef<HTMLFormElement>(null);
   const searchBoxContainerRef = useRef<HTMLDivElement>(null);
-  // Tracks whether the next tap/click on the search bar should auto-clear the previous completed word
   const shouldClearOnNextTapRef = useRef<boolean>(false);
+
+  // Dismiss floating live results overlay when tapping/clicking outside search bar + floating list
+  useEffect(() => {
+    if (!isFloatingOpen) return;
+    const handlePointerOutside = (event: MouseEvent | TouchEvent) => {
+      const target = event.target as Node;
+      if (searchFormRef.current && !searchFormRef.current.contains(target)) {
+        setIsFloatingOpen(false);
+        setActiveRowIndex(-1);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerOutside);
+    document.addEventListener('touchstart', handlePointerOutside, { passive: true });
+    return () => {
+      document.removeEventListener('mousedown', handlePointerOutside);
+      document.removeEventListener('touchstart', handlePointerOutside);
+    };
+  }, [isFloatingOpen]);
 
   // Track live browser online/offline state
   useEffect(() => {
@@ -195,10 +210,65 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
     };
   }, []);
 
-  // Reset pagination batch count when search or filters change
+  // Live lookup of saved Defterim words & statuses so every offline/online/modal entry stays in sync
+  const savedWordsLookup = useMemo(() => {
+    const byId = new Map<string, WordEntry>();
+    const byWordLower = new Map<string, WordEntry>();
+    for (let i = 0; i < words.length; i++) {
+      const w = words[i];
+      byId.set(w.id, w);
+      const key = (w.word || '').trim().toLocaleLowerCase('en-US');
+      if (key) {
+        const existing = byWordLower.get(key);
+        if (!existing || (w.isFavorite && !existing.isFavorite)) {
+          byWordLower.set(key, w);
+        }
+      }
+    }
+    return { byId, byWordLower };
+  }, [words]);
+
+  const hydrateEntry = (entry: WordEntry): WordEntry => {
+    const byIdMatch = savedWordsLookup.byId.get(entry.id);
+    if (byIdMatch) return byIdMatch;
+    const key = (entry.word || '').trim().toLocaleLowerCase('en-US');
+    const byWordMatch = key ? savedWordsLookup.byWordLower.get(key) : undefined;
+    if (byWordMatch) {
+      if (entry.isOfflineDict || entry.isOnlineDict) {
+        return {
+          ...entry,
+          id: byWordMatch.id,
+          isFavorite: byWordMatch.isFavorite,
+          status: byWordMatch.status || entry.status,
+        };
+      }
+      return byWordMatch;
+    }
+    return entry;
+  };
+
+  // Auto-detect search direction (EN->TR vs TR->EN) unless manually toggled
+  const autoDirection = useMemo<SearchDirection>(
+    () => detectSearchDirection(searchQuery, prepCardWords, prepCardWordSet),
+    [searchQuery, prepCardWords, prepCardWordSet, isOfflineDictLoaded]
+  );
+
+  const effectiveDirection: SearchDirection = manualDirection ?? autoDirection;
+
+  const handleToggleDirection = () => {
+    setManualDirection((prev) => {
+      const current = prev ?? autoDirection;
+      return current === 'en-tr' ? 'tr-en' : 'en-tr';
+    });
+    setActiveRowIndex(-1);
+    ensureOfflineDictionaryLoaded();
+  };
+
+  // Reset pagination batch count when search, direction, or filters change
   useEffect(() => {
     setVisibleBatchCount(30);
-  }, [searchQuery, cefrFilter, posFilter, statusFilter]);
+    setActiveRowIndex(-1);
+  }, [searchQuery, effectiveDirection, cefrFilter, posFilter, statusFilter]);
 
   // Compute word counts per letter for the alphabet selector given the current directory POS filter
   const letterCounts = useMemo(() => {
@@ -226,284 +296,9 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
       .sort(compareWordsAlphabetically);
   }, [words, directoryPos, selectedLetter]);
 
-  // Generate TOP 8 live autocomplete suggestions (starting from 1st character):
-  // Strict priority: (1) Exact match first (Prep Card exact -> Offline exact),
-  //                  (2) 2,573 Prep Cards (English prefix before Turkish meaning, shorter words first),
-  //                  (3) Cleaned offline dictionary matches (shorter words first).
-  const suggestions = useMemo(() => {
-    const trimmed = searchQuery.trim();
-    const query = trimmed.toLowerCase();
-    if (!query) return [];
-
-    const queryTrLower = trimmed.toLocaleLowerCase('tr-TR');
-    const normQuery = normalizeForSearch(query);
-
-    const exactPrep: WordEntry[] = [];
-    const prepPrefixEn: WordEntry[] = [];
-    const prepPrefixTr: WordEntry[] = [];
-
-    for (let i = 0; i < prepCardWords.length; i++) {
-      const word = prepCardWords[i];
-      const index = getWordSearchIndex(word);
-
-      if (index.wordLower === query || (normQuery && index.wordNorm === normQuery)) {
-        exactPrep.push(word);
-      } else if (index.wordLower.startsWith(query) || (normQuery && index.wordNorm.startsWith(normQuery))) {
-        prepPrefixEn.push(word);
-      } else if (
-        index.meaningSensesLower.some((s) => s.startsWith(queryTrLower)) ||
-        (normQuery && index.meaningSensesNorm.some((s) => s.startsWith(normQuery))) ||
-        index.meaningRawTokens.some((t) => t.startsWith(queryTrLower)) ||
-        (normQuery && index.meaningNormTokens.some((t) => t.startsWith(normQuery)))
-      ) {
-        prepPrefixTr.push(word);
-      }
-    }
-
-    const sortShorterFirst = (a: WordEntry, b: WordEntry) =>
-      a.word.length - b.word.length || compareWordsAlphabetically(a, b);
-
-    exactPrep.sort(sortShorterFirst);
-    prepPrefixEn.sort(sortShorterFirst);
-    prepPrefixTr.sort(sortShorterFirst);
-
-    const exactOffline: WordEntry[] = [];
-    const offlineRest: WordEntry[] = [];
-
-    // Fetch cleaned offline dictionary matches (already shortest-first)
-    const offlineMatches = searchOfflineDictionary(trimmed, 16, prepCardWordSet);
-    for (let i = 0; i < offlineMatches.length; i++) {
-      const offWord = offlineMatches[i];
-      const key = offWord.word.toLowerCase();
-      if (prepCardWordSet.has(key)) continue;
-
-      if (key === query || (normQuery && normalizeForSearch(key) === normQuery)) {
-        exactOffline.push(offWord);
-      } else {
-        offlineRest.push(offWord);
-      }
-    }
-
-    const combined: WordEntry[] = [];
-    const seenWords = new Set<string>();
-    const appendUnique = (list: WordEntry[]) => {
-      for (let i = 0; i < list.length; i++) {
-        if (combined.length >= 8) break;
-        const item = list[i];
-        const key = item.word.toLowerCase();
-        if (!seenWords.has(key)) {
-          seenWords.add(key);
-          combined.push(item);
-        }
-      }
-    };
-
-    // 1) Exact match first (Prep Card exact, then Offline exact)
-    appendUnique(exactPrep);
-    appendUnique(exactOffline);
-    // 2) Remaining Prep Card matches
-    appendUnique(prepPrefixEn);
-    appendUnique(prepPrefixTr);
-    // 3) Remaining cleaned offline dictionary matches (shortest words first)
-    appendUnique(offlineRest);
-
-    return combined;
-  }, [prepCardWords, prepCardWordSet, searchQuery, isOfflineDictLoaded]);
-
-  // Click / touch outside listener to dismiss suggestions pop-up
-  useEffect(() => {
-    const handlePointerOutside = (event: MouseEvent | TouchEvent) => {
-      const target = event.target as Node;
-      if (
-        dropdownRef.current &&
-        !dropdownRef.current.contains(target) &&
-        inputRef.current &&
-        !inputRef.current.contains(target)
-      ) {
-        setShowSuggestions(false);
-        setIsInputFocused(false);
-      }
-    };
-    document.addEventListener('mousedown', handlePointerOutside);
-    document.addEventListener('touchstart', handlePointerOutside, { passive: true });
-    return () => {
-      document.removeEventListener('mousedown', handlePointerOutside);
-      document.removeEventListener('touchstart', handlePointerOutside);
-    };
-  }, []);
-
-  // Layer 1 Back Button handler: close live autocomplete pop-up, expanded detail card, or active search result before exiting
-  const backStateRef = useRef({
-    isDropdownVisible: false,
-    expandedCardId: null as string | null,
-    expandedDirCardId: null as string | null,
-    hasSearchQuery: false,
-  });
-
-  useEffect(() => {
-    const isDropdownVisible = showSuggestions && suggestions.length > 0;
-    const hasSearchQuery = searchQuery.trim().length > 0;
-    backStateRef.current = {
-      isDropdownVisible,
-      expandedCardId,
-      expandedDirCardId,
-      hasSearchQuery,
-    };
-    if (isDropdownVisible || expandedCardId !== null || expandedDirCardId !== null || hasSearchQuery) {
-      notifyOverlayOpened();
-    }
-  }, [showSuggestions, suggestions.length, expandedCardId, expandedDirCardId, searchQuery]);
-
-  useEffect(() => {
-    return registerBackHandler(() => {
-      const state = backStateRef.current;
-      // 1. Close open live autocomplete pop-up first
-      if (state.isDropdownVisible) {
-        setShowSuggestions(false);
-        setIsInputFocused(false);
-        setActiveSuggestionIndex(-1);
-        inputRef.current?.blur();
-        return true;
-      }
-      // 2. Collapse any open word detail card drawer
-      if (state.expandedCardId !== null || state.expandedDirCardId !== null) {
-        setExpandedCardId(null);
-        setExpandedDirCardId(null);
-        return true;
-      }
-      // 3. Close active searched word detail view and return to clean Dictionary view
-      if (state.hasSearchQuery) {
-        setSearchQuery('');
-        setOnlineResults([]);
-        setOnlineErrorReason(null);
-        setHighlightedWordId(null);
-        setShowSuggestions(false);
-        setIsInputFocused(false);
-        shouldClearOnNextTapRef.current = false;
-        inputRef.current?.blur();
-        return true;
-      }
-      return false;
-    });
-  }, []);
-
-  // Explicit Search Submit handler (Arrow button click or mobile/desktop Enter key)
-  const handleExplicitSearch = () => {
-    setShowSuggestions(false);
-    setIsInputFocused(false);
-    setActiveSuggestionIndex(-1);
-    if (searchQuery.trim().length > 0) {
-      shouldClearOnNextTapRef.current = true;
-    }
-    inputRef.current?.blur();
-    ensureOfflineDictionaryLoaded();
-
-    const trimmed = searchQuery.trim();
-    if (trimmed.length >= 2 && !hasExactLocalMatch) {
-      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-        setIsOnline(false);
-        setOnlineResults([]);
-        setIsOnlineLoading(false);
-        setOnlineErrorReason('offline');
-        return;
-      }
-      forceImmediateRef.current = true;
-      setSearchSubmitCount((prev) => prev + 1);
-    }
-  };
-
-  // Keyboard navigation within suggestions
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Escape') {
-      setShowSuggestions(false);
-      inputRef.current?.blur();
-      return;
-    }
-
-    if (e.key === 'Enter') {
-      if (showSuggestions && suggestions.length > 0 && activeSuggestionIndex >= 0 && activeSuggestionIndex < suggestions.length) {
-        e.preventDefault();
-        handleSelectSuggestion(suggestions[activeSuggestionIndex]);
-      } else {
-        e.preventDefault();
-        handleExplicitSearch();
-      }
-      return;
-    }
-
-    if (!showSuggestions || suggestions.length === 0) return;
-
-    if (e.key === 'ArrowDown') {
-      e.preventDefault();
-      setActiveSuggestionIndex((prev) => (prev < suggestions.length - 1 ? prev + 1 : 0));
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      setActiveSuggestionIndex((prev) => (prev > 0 ? prev - 1 : suggestions.length - 1));
-    }
-  };
-
-  // Handle selecting an autocomplete suggestion item
-  const handleSelectSuggestion = (word: WordEntry) => {
-    setSearchQuery(word.word);
-    setShowSuggestions(false);
-    setIsInputFocused(false);
-    setActiveSuggestionIndex(-1);
-    shouldClearOnNextTapRef.current = true;
-
-    // Dismiss virtual keyboard on mobile so screen isn't obstructed
-    inputRef.current?.blur();
-
-    // Reset filters if they would hide the chosen card
-    if (word.isOfflineDict || word.isGeneralDict || word.cefrLevel === 'Genel') {
-      setCefrFilter('Tümü');
-    } else if (cefrFilter === 'A1-A2' && (word.cefrLevel === 'B1' || word.cefrLevel === 'B2')) {
-      setCefrFilter('Tümü');
-    } else if (cefrFilter === 'B1-B2' && (word.cefrLevel === 'A1' || word.cefrLevel === 'A2')) {
-      setCefrFilter('Tümü');
-    }
-
-    if (posFilter !== 'all' && word.partOfSpeech !== posFilter) {
-      setPosFilter('all');
-    }
-
-    if (statusFilter !== 'all' && word.status !== statusFilter) {
-      setStatusFilter('all');
-    }
-
-    // Ensure selected card is within the rendered progressive slice
-    const targetIdx = words.findIndex((w) => w.id === word.id);
-    if (targetIdx >= visibleBatchCount) {
-      setVisibleBatchCount(targetIdx + 20);
-    }
-
-    // Open detail card & highlight the selected card
-    if (!word.isOfflineDict && !word.isGeneralDict) {
-      setExpandedCardId(word.id);
-    }
-    setHighlightedWordId(word.id);
-
-    setTimeout(() => {
-      const cardEl = document.getElementById(`word-card-${word.id}`);
-      if (cardEl) {
-        cardEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }
-    }, 120);
-
-    setTimeout(() => {
-      setHighlightedWordId(null);
-    }, 2800);
-  };
-
-  // 3-Stage Search Priority Pipeline:
-  // Stage 1: 2,575 Prep Cards (prepCardWords) — ALWAYS searched & shown first
-  // Stage 2: External Offline General Dictionary (public/sozluk.json) — strictly deduplicated via prepCardWordSet
-  // Stage 3: Online Dictionary API (only when NOT found in Stage 1 or Stage 2)
-  const { localMatches, isFromOfflineDict } = useMemo(() => {
-    const trimmedQuery = searchQuery.trim();
-    const trimmedLower = trimmedQuery.toLowerCase();
-
-    // Stage 1: Prep Cards search (prefix/word-start matching on English word & Turkish meaning)
-    const primaryMatches = prepCardWords.filter((item) => {
+  // Helper to apply CEFR / POS / Status filters on Prep Cards
+  const filterPrepCardsByControls = (list: WordEntry[]): WordEntry[] =>
+    list.filter((item) => {
       if (cefrFilter !== 'Tümü') {
         if (cefrFilter === 'A1-A2') {
           if (item.cefrLevel !== 'A1' && item.cefrLevel !== 'A2') return false;
@@ -513,144 +308,165 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
           return false;
         }
       }
-
-      if (!matchesPartOfSpeechFilter(item, posFilter)) {
-        return false;
-      }
-
-      if (statusFilter !== 'all') {
-        if (item.status !== statusFilter) return false;
-      }
-
-      if (trimmedQuery) {
-        return fastMatchWord(item, trimmedQuery);
-      }
-
+      if (!matchesPartOfSpeechFilter(item, posFilter)) return false;
+      if (statusFilter !== 'all' && item.status !== statusFilter) return false;
       return true;
     });
 
+  // Direction-aware search pipeline:
+  // - EN->TR: English headword matches (Prep Cards academic pool prioritized, then 85K offline dictionary)
+  // - TR->EN: Turkish meaning pieces split by comma/semicolon, grouped cleanly into single rows, academic English words first
+  const { englishLocalRows, turkishGroupedRows, isFromOfflineDict } = useMemo(() => {
+    const trimmedQuery = searchQuery.trim();
     if (!trimmedQuery) {
-      return { localMatches: primaryMatches, isFromOfflineDict: false };
-    }
-
-    // If Stage 1 (Prep Cards) has an exact match, return ONLY Stage 1 immediately
-    const primaryHasExact = primaryMatches.some(
-      (w) => w.word.toLowerCase().trim() === trimmedLower
-    );
-    if (primaryHasExact) {
-      return { localMatches: primaryMatches, isFromOfflineDict: false };
-    }
-
-    // Stage 2: External Offline General Dictionary (public/sozluk.json), strictly deduplicated against prepCardWordSet
-    const offlineMatches = searchOfflineDictionary(trimmedQuery, 40, prepCardWordSet).filter(
-      (item) => matchesPartOfSpeechFilter(item, posFilter)
-    );
-
-    // Hydrate favorite & learning status if the user bookmarked an offline entry
-    const savedExternalById = new Map<string, WordEntry>();
-    const savedExternalByWord = new Map<string, WordEntry>();
-    for (let i = 0; i < words.length; i++) {
-      const w = words[i];
-      if (w.isFavorite) {
-        savedExternalById.set(w.id, w);
-        if (w.isOfflineDict || w.id.startsWith('offline_')) {
-          savedExternalByWord.set(w.word.trim().toLowerCase(), w);
-        }
-      }
-    }
-    const hydratedOfflineMatches = offlineMatches.map((entry) => {
-      const saved =
-        savedExternalById.get(entry.id) ||
-        savedExternalByWord.get(entry.word.trim().toLowerCase());
-      return saved
-        ? { ...entry, id: saved.id, isFavorite: true, status: saved.status || entry.status }
-        : entry;
-    });
-
-    // If Stage 1 has matches: keep Stage 1 first; only append an exact match from Stage 2 if present
-    if (primaryMatches.length > 0) {
-      const exactOffline = hydratedOfflineMatches.filter(
-        (w) => w.word.toLowerCase().trim() === trimmedLower
-      );
-      if (exactOffline.length > 0) {
-        return {
-          localMatches: [...primaryMatches, ...exactOffline],
-          isFromOfflineDict: false,
-        };
-      }
-      return { localMatches: primaryMatches, isFromOfflineDict: false };
-    }
-
-    // Stage 1 had 0 matches -> show Stage 2 (public/sozluk.json) results cleanly
-    if (hydratedOfflineMatches.length > 0) {
       return {
-        localMatches: hydratedOfflineMatches,
-        isFromOfflineDict: true,
+        englishLocalRows: [] as WordEntry[],
+        turkishGroupedRows: [] as TurkishGroupedRow[],
+        isFromOfflineDict: false,
       };
     }
 
+    const canUseOfflineDict = cefrFilter === 'Tümü' && statusFilter === 'all';
+    const filteredPrepBase = filterPrepCardsByControls(prepCardWords);
+
+    if (effectiveDirection === 'tr-en') {
+      const offlineCandidates = canUseOfflineDict
+        ? searchOfflineDictionaryTurkish(trimmedQuery, 450, prepCardWordSet)
+            .filter((item) => matchesPartOfSpeechFilter(item, posFilter))
+            .map((entry) => hydrateEntry(entry))
+        : [];
+
+      const grouped = buildTurkishGroupedResults(
+        trimmedQuery,
+        filteredPrepBase,
+        offlineCandidates,
+        prepCardWordSet
+      );
+
+      const usedOfflineOnly =
+        grouped.length > 0 && grouped.every((row) => !row.hasAcademic);
+
+      return {
+        englishLocalRows: [] as WordEntry[],
+        turkishGroupedRows: grouped,
+        isFromOfflineDict: usedOfflineOnly,
+      };
+    }
+
+    // EN -> TR mode
+    const queryTrLower = toTurkishLower(trimmedQuery);
+    const normQuery = normalizeForSearch(trimmedQuery);
+    const queryTokens = normQuery ? normQuery.split(' ').filter(Boolean) : [];
+    const isMultiWord = queryTokens.length > 1;
+
+    const prepEnMatches = filteredPrepBase.filter((item) => {
+      const idx = getWordSearchIndex(item);
+      if (idx.wordLower.startsWith(queryTrLower) || idx.wordNorm.startsWith(normQuery)) {
+        return true;
+      }
+      if (isMultiWord) {
+        return queryTokens.every((qt) => idx.wordTokens.some((wt) => wt.startsWith(qt)));
+      }
+      return false;
+    });
+
+    const offlineEnMatches = canUseOfflineDict
+      ? searchOfflineDictionaryEnglish(trimmedQuery, 50, prepCardWordSet)
+          .filter((item) => matchesPartOfSpeechFilter(item, posFilter))
+          .map((entry) => hydrateEntry(entry))
+      : [];
+
+    const rankedEn = rankEnglishResults(trimmedQuery, [...prepEnMatches, ...offlineEnMatches]);
+
     return {
-      localMatches: [],
-      isFromOfflineDict: false,
+      englishLocalRows: rankedEn,
+      turkishGroupedRows: [] as TurkishGroupedRow[],
+      isFromOfflineDict: prepEnMatches.length === 0 && offlineEnMatches.length > 0,
     };
   }, [
     words,
     prepCardWords,
     prepCardWordSet,
+    savedWordsLookup,
     cefrFilter,
     posFilter,
     statusFilter,
     searchQuery,
+    effectiveDirection,
     isOfflineDictLoaded,
   ]);
 
-  // Exact local word match check across Stage 1 (Prep Cards) and Stage 2 (Offline Dictionary)
+  // Exact local match check (used to skip unnecessary Tier 3 online lookup)
   const hasExactLocalMatch = useMemo(() => {
-    const trimmedLower = searchQuery.toLowerCase().trim();
-    const trimmedTrLower = searchQuery.toLocaleLowerCase('tr-TR').trim();
-    if (!trimmedLower) return false;
-    return localMatches.some((w) => {
-      if (w.word.toLowerCase().trim() === trimmedLower) return true;
-      const tr = (w.trMeaning || w.meaning || '').toLocaleLowerCase('tr-TR').trim();
-      if (!tr) return false;
-      if (tr === trimmedTrLower) return true;
-      return tr.split(/[,;/()]+/).some((part) => part.trim() === trimmedTrLower);
-    });
-  }, [localMatches, searchQuery]);
+    const trimmed = searchQuery.trim();
+    if (!trimmed) return false;
+    const queryTrLower = toTurkishLower(trimmed);
+    const normQuery = normalizeForSearch(trimmed);
 
-  // Offline Levenshtein "Bunu mu demek istediniz?" suggestions:
-  // Performance guard: ONLY runs when local search returned 0 matches AND query has >= 3 chars.
+    if (effectiveDirection === 'tr-en') {
+      return turkishGroupedRows.some((row) => row.matchTier === 1);
+    }
+
+    return englishLocalRows.some((w) => {
+      const idx = getWordSearchIndex(w);
+      return idx.wordLower === queryTrLower || (normQuery !== '' && idx.wordNorm === normQuery);
+    });
+  }, [englishLocalRows, turkishGroupedRows, searchQuery, effectiveDirection]);
+
+  // Final EN->TR list including optional Tier 3 Online Dictionary fallback
+  const englishFinalRows = useMemo(() => {
+    if (effectiveDirection !== 'en-tr') return [];
+    if (onlineResults.length > 0 && !hasExactLocalMatch) {
+      const hydratedOnline = onlineResults.map((entry) => hydrateEntry(entry));
+      const onlineKeySet = new Set(
+        hydratedOnline.map((w) => toTurkishLower(w.word.trim()))
+      );
+      const remainingLocal = englishLocalRows.filter(
+        (w) => !onlineKeySet.has(toTurkishLower(w.word.trim()))
+      );
+      return [...remainingLocal, ...hydratedOnline];
+    }
+    return englishLocalRows;
+  }, [effectiveDirection, englishLocalRows, onlineResults, hasExactLocalMatch, savedWordsLookup]);
+
+  const totalResultCount =
+    effectiveDirection === 'tr-en' ? turkishGroupedRows.length : englishFinalRows.length;
+
+  // Offline Levenshtein "Bunu mu demek istediniz?" suggestions (EN->TR only when 0 matches)
   const didYouMeanSuggestions = useMemo(() => {
     const trimmed = searchQuery.trim();
-    if (localMatches.length > 0 || trimmed.length < 3) return [];
+    if (effectiveDirection !== 'en-tr' || totalResultCount > 0 || trimmed.length < 3) return [];
     return findDidYouMeanSuggestions(
       trimmed,
       prepCardWords,
       offlineDictionary.getEntriesForSuggestions(),
       4
     );
-  }, [searchQuery, localMatches.length, prepCardWords, isOfflineDictLoaded]);
+  }, [searchQuery, effectiveDirection, totalResultCount, prepCardWords, isOfflineDictLoaded]);
 
   const handleSelectDidYouMean = (suggestedWord: string) => {
     setSearchQuery(suggestedWord);
+    setManualDirection('en-tr');
     setCefrFilter('Tümü');
     setPosFilter('all');
     setStatusFilter('all');
-    setShowSuggestions(false);
-    setIsInputFocused(false);
-    setActiveSuggestionIndex(-1);
     setOnlineResults([]);
     setOnlineErrorReason(null);
     shouldClearOnNextTapRef.current = true;
     inputRef.current?.blur();
   };
 
-  // Stage 3: Automatic Online Lookup (500ms debounced on typing, 0ms on Search Button / Enter)
-  // Triggered ONLY when a searched word (min 2 chars) is NOT found in Stage 1 or Stage 2.
+  // Stage 3: Automatic Online Lookup (EN->TR only, 500ms debounced on typing, 0ms on Enter/Button)
   useEffect(() => {
     const trimmedQuery = searchQuery.trim();
 
-    if (viewMode !== 'standard' || trimmedQuery.length < 2 || hasExactLocalMatch) {
+    if (
+      viewMode !== 'standard' ||
+      effectiveDirection !== 'en-tr' ||
+      hasTurkishSpecificChars(trimmedQuery) ||
+      trimmedQuery.length < 2 ||
+      hasExactLocalMatch
+    ) {
       forceImmediateRef.current = false;
       setOnlineResults([]);
       setIsOnlineLoading(false);
@@ -658,13 +474,11 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
       return;
     }
 
-    // Wait for Stage 2 public/sozluk.json to finish loading before querying Stage 3 online API
     if (!isOfflineDictLoaded) {
       ensureOfflineDictionaryLoaded();
       return;
     }
 
-    // Check memory/session cache synchronously for instant re-search
     const cached = getCachedOnlineWord(trimmedQuery);
     if (cached) {
       forceImmediateRef.current = false;
@@ -674,8 +488,8 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
       return;
     }
 
-    // Graceful offline detection before querying external API
-    const currentlyOffline = !isOnline || (typeof navigator !== 'undefined' && navigator.onLine === false);
+    const currentlyOffline =
+      !isOnline || (typeof navigator !== 'undefined' && navigator.onLine === false);
     if (currentlyOffline) {
       forceImmediateRef.current = false;
       setOnlineResults([]);
@@ -714,78 +528,160 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
       clearTimeout(debounceTimer);
       controller.abort();
     };
-  }, [searchQuery, hasExactLocalMatch, isOfflineDictLoaded, viewMode, isOnline, searchSubmitCount]);
+  }, [
+    searchQuery,
+    effectiveDirection,
+    hasExactLocalMatch,
+    isOfflineDictLoaded,
+    viewMode,
+    isOnline,
+    searchSubmitCount,
+  ]);
 
-  // Final render-ready list:
-  // - Empty search query -> strictly sorted A-Z by English word (Stage 1 Prep Cards only)
-  // - Active search query -> Stage 1 Prep Cards prioritized first, then Stage 2 Offline Dictionary, then Stage 3 Online API
-  const filteredWords = useMemo(() => {
-    const trimmedQuery = searchQuery.trim();
+  const isFromOnlineDict =
+    effectiveDirection === 'en-tr' && onlineResults.length > 0 && !hasExactLocalMatch;
 
-    if (!trimmedQuery) {
-      const sorted = [...localMatches];
-      sorted.sort((a, b) =>
-        a.word.trim().localeCompare(b.word.trim(), 'en', { sensitivity: 'base' })
-      );
-      return sorted;
+  // Open Word Detail Modal (hydrating live Defterim state)
+  const openWordDetail = (
+    word: WordEntry,
+    groupLabel?: string,
+    siblingWords?: WordEntry[]
+  ) => {
+    setIsFloatingOpen(false);
+    inputRef.current?.blur();
+    shouldClearOnNextTapRef.current = true;
+    setDetailModalState({
+      word,
+      groupLabel,
+      siblingWords,
+    });
+  };
+
+  // Layer 1 Back Button handler: close detail modal, floating live list, expanded directory card, or active search query before exiting
+  const backStateRef = useRef({
+    hasDetailModal: false,
+    isFloatingVisible: false,
+    expandedDirCardId: null as string | null,
+    hasSearchQuery: false,
+  });
+
+  useEffect(() => {
+    const hasDetailModal = detailModalState !== null;
+    const hasSearchQuery = searchQuery.trim().length > 0;
+    const isFloatingVisible = isFloatingOpen && hasSearchQuery;
+    backStateRef.current = {
+      hasDetailModal,
+      isFloatingVisible,
+      expandedDirCardId,
+      hasSearchQuery,
+    };
+    if (hasDetailModal || isFloatingVisible || expandedDirCardId !== null || hasSearchQuery) {
+      notifyOverlayOpened();
+    }
+  }, [detailModalState, isFloatingOpen, expandedDirCardId, searchQuery]);
+
+  useEffect(() => {
+    return registerBackHandler(() => {
+      const state = backStateRef.current;
+      if (state.hasDetailModal) {
+        setDetailModalState(null);
+        return true;
+      }
+      if (state.isFloatingVisible) {
+        setIsFloatingOpen(false);
+        setActiveRowIndex(-1);
+        inputRef.current?.blur();
+        return true;
+      }
+      if (state.expandedDirCardId !== null) {
+        setExpandedDirCardId(null);
+        return true;
+      }
+      if (state.hasSearchQuery) {
+        setSearchQuery('');
+        setManualDirection(null);
+        setIsFloatingOpen(false);
+        setOnlineResults([]);
+        setOnlineErrorReason(null);
+        shouldClearOnNextTapRef.current = false;
+        inputRef.current?.blur();
+        return true;
+      }
+      return false;
+    });
+  }, []);
+
+  // Explicit Search Submit handler (Arrow button click or mobile/desktop Enter key)
+  const handleExplicitSearch = () => {
+    setIsFloatingOpen(false);
+    setActiveRowIndex(-1);
+    if (searchQuery.trim().length > 0) {
+      shouldClearOnNextTapRef.current = true;
+    }
+    inputRef.current?.blur();
+    ensureOfflineDictionaryLoaded();
+
+    const trimmed = searchQuery.trim();
+    if (
+      effectiveDirection === 'en-tr' &&
+      !hasTurkishSpecificChars(trimmed) &&
+      trimmed.length >= 2 &&
+      !hasExactLocalMatch
+    ) {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        setIsOnline(false);
+        setOnlineResults([]);
+        setIsOnlineLoading(false);
+        setOnlineErrorReason('offline');
+        return;
+      }
+      forceImmediateRef.current = true;
+      setSearchSubmitCount((prev) => prev + 1);
+    }
+  };
+
+  // Keyboard navigation across live split table rows
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Escape') {
+      setIsFloatingOpen(false);
+      setActiveRowIndex(-1);
+      inputRef.current?.blur();
+      return;
     }
 
-    const queryLower = trimmedQuery.toLowerCase();
-    const normQuery = normalizeForSearch(trimmedQuery);
+    const visibleCount = Math.min(totalResultCount, visibleBatchCount);
 
-    const sortBySearchPriority = (list: WordEntry[]) =>
-      [...list].sort((a, b) => {
-        // Keep Stage 1 Prep Cards ahead of Stage 2 Offline Dictionary unless Stage 2 is an exact match
-        const aIsOffline = Boolean(a.isOfflineDict);
-        const bIsOffline = Boolean(b.isOfflineDict);
-        const priorityA = getSearchMatchPriority(a, queryLower, normQuery);
-        const priorityB = getSearchMatchPriority(b, queryLower, normQuery);
-
-        if (aIsOffline !== bIsOffline) {
-          // If one is Stage 1 (Prep Card) and the other is Stage 2 (Offline), prefer Stage 1 first
-          // unless Stage 2 is an exact match while Stage 1 is not
-          const aExact = priorityA >= 95;
-          const bExact = priorityB >= 95;
-          if (aExact !== bExact) return bExact ? 1 : -1;
-          return aIsOffline ? 1 : -1;
-        }
-
-        const priorityDiff = priorityB - priorityA;
-        if (priorityDiff !== 0) return priorityDiff;
-        return a.word.trim().localeCompare(b.word.trim(), 'en', { sensitivity: 'base' });
-      });
-
-    if (onlineResults.length > 0 && !hasExactLocalMatch) {
-      const favoriteOnlineById = new Map<string, WordEntry>();
-      const favoriteOnlineByWord = new Map<string, WordEntry>();
-      for (let i = 0; i < words.length; i++) {
-        const w = words[i];
-        if (w.isFavorite) {
-          favoriteOnlineById.set(w.id, w);
-          if (w.isOnlineDict || w.id.startsWith('online_')) {
-            favoriteOnlineByWord.set(w.word.trim().toLowerCase(), w);
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (activeRowIndex >= 0 && activeRowIndex < visibleCount) {
+        if (effectiveDirection === 'tr-en') {
+          const row = turkishGroupedRows[activeRowIndex];
+          if (row && row.words[0]) {
+            openWordDetail(row.words[0], row.displayTr, row.words);
+            return;
+          }
+        } else {
+          const row = englishFinalRows[activeRowIndex];
+          if (row) {
+            openWordDetail(row);
+            return;
           }
         }
       }
-      const hydratedOnlineResults = onlineResults.map((entry) => {
-        const saved =
-          favoriteOnlineById.get(entry.id) ||
-          favoriteOnlineByWord.get(entry.word.trim().toLowerCase());
-        return saved
-          ? { ...entry, id: saved.id, isFavorite: true, status: saved.status || entry.status }
-          : entry;
-      });
-      const onlineWordSet = new Set(hydratedOnlineResults.map((w) => w.word.toLowerCase().trim()));
-      const remainingLocal = localMatches.filter(
-        (w) => !onlineWordSet.has(w.word.toLowerCase().trim())
-      );
-      return [...sortBySearchPriority(remainingLocal), ...hydratedOnlineResults];
+      handleExplicitSearch();
+      return;
     }
 
-    return sortBySearchPriority(localMatches);
-  }, [localMatches, onlineResults, hasExactLocalMatch, searchQuery, words]);
+    if (visibleCount === 0) return;
 
-  const isFromOnlineDict = onlineResults.length > 0 && !hasExactLocalMatch;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setActiveRowIndex((prev) => (prev < visibleCount - 1 ? prev + 1 : 0));
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setActiveRowIndex((prev) => (prev > 0 ? prev - 1 : visibleCount - 1));
+    }
+  };
 
   // Pronunciation handler - ONLY used for English target words and English example sentences
   const handleSpeakEnglish = (text: string, id: string) => {
@@ -795,8 +691,269 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
     });
   };
 
+  const hasSearchInput = searchQuery.trim().length > 0;
+
+  const handleAddDailyWordToFavorites = (entry: WordEntry) => {
+    if (onAddWordsToFavorites) {
+      onAddWordsToFavorites([entry.id], [entry]);
+    } else {
+      onToggleFavorite(entry.id, entry);
+    }
+  };
+
+  const activeDetailWord = detailModalState ? hydrateEntry(detailModalState.word) : null;
+  const activeDetailSiblings = detailModalState?.siblingWords
+    ? detailModalState.siblingWords.map((w) => hydrateEntry(w))
+    : undefined;
+
+  // Shared 50% Left / 50% Right Split Dictionary Table Renderer
+  // Used by both the floating live results dropdown (overlaying filters) and the full results table below
+  const renderSplitResultsTable = (maxRows: number, isFloating: boolean) => (
+    <div
+      className={
+        isFloating
+          ? `w-full overflow-hidden ${
+              isDarkMode ? 'bg-[#1e293b]' : 'bg-[#ffffff]'
+            }`
+          : `rounded-3xl border overflow-hidden shadow-xs transition-colors ${
+              isDarkMode
+                ? 'bg-[#1e293b] border-[#334155]'
+                : 'bg-[#ffffff] border-[#cbd5e1]'
+            }`
+      }
+    >
+      {/* Table Column Header */}
+      <div
+        className={`grid grid-cols-2 border-b ${
+          isFloating ? 'sticky top-0 z-10' : ''
+        } ${
+          isDarkMode
+            ? 'bg-[#0f172a] border-[#334155]'
+            : 'bg-[#f8fafc] border-[#cbd5e1]'
+        }`}
+      >
+        <div
+          className={`px-3.5 sm:px-4 py-2 border-r text-left text-[11px] font-extrabold uppercase tracking-wider ${
+            isDarkMode
+              ? 'border-[#334155] text-[#94a3b8]'
+              : 'border-[#cbd5e1] text-[#475569]'
+          }`}
+        >
+          {effectiveDirection === 'en-tr' ? 'İngilizce' : 'Türkçe'}
+        </div>
+        <div
+          className={`pl-3 sm:pl-4 pr-3.5 sm:pr-4 py-2 text-left text-[11px] font-extrabold uppercase tracking-wider ${
+            isDarkMode ? 'text-[#94a3b8]' : 'text-[#475569]'
+          }`}
+        >
+          {effectiveDirection === 'en-tr' ? 'Türkçe Karşılık' : 'İngilizce Karşılıklar'}
+        </div>
+      </div>
+
+      {/* Table Rows */}
+      {effectiveDirection === 'tr-en' ? (
+        <div>
+          {turkishGroupedRows.slice(0, maxRows).map((group, rowIdx) => {
+            const isActiveRow = activeRowIndex === rowIdx;
+            const primaryWord = group.words[0];
+
+            return (
+              <div
+                key={`${isFloating ? 'fl-' : ''}${group.key}`}
+                role="button"
+                tabIndex={0}
+                onClick={() => {
+                  if (primaryWord) {
+                    openWordDetail(primaryWord, group.displayTr, group.words);
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    if (primaryWord) {
+                      openWordDetail(primaryWord, group.displayTr, group.words);
+                    }
+                  }
+                }}
+                className={`grid grid-cols-2 border-b last:border-b-0 transition-colors cursor-pointer ${
+                  isDarkMode
+                    ? `border-[#334155] ${
+                        isActiveRow ? 'bg-[#0f172a]' : 'bg-[#1e293b] hover:bg-[#0f172a]'
+                      }`
+                    : `border-[#e2e8f0] ${
+                        isActiveRow ? 'bg-[#f1f5f9]' : 'bg-[#ffffff] hover:bg-[#f8fafc]'
+                      }`
+                }`}
+              >
+                {/* Left 50% Column: Matched Turkish Meaning (once, bold, left-aligned) */}
+                <div
+                  className={`px-3.5 sm:px-4 ${
+                    isFloating ? 'py-2.5' : 'py-3'
+                  } border-r text-left min-w-0 flex items-center ${
+                    isDarkMode ? 'border-[#334155]' : 'border-[#e2e8f0]'
+                  }`}
+                >
+                  <span
+                    className={`text-sm sm:text-base font-bold leading-snug break-words text-left ${
+                      isDarkMode ? 'text-[#f8fafc]' : 'text-[#0f172a]'
+                    }`}
+                  >
+                    {group.displayTr}
+                  </span>
+                </div>
+
+                {/* Right 50% Column: Deduplicated English Equivalents (comma-separated, individually clickable) */}
+                <div
+                  className={`pl-3 sm:pl-4 pr-3.5 sm:pr-4 ${
+                    isFloating ? 'py-2.5' : 'py-3'
+                  } text-left min-w-0 flex items-center`}
+                >
+                  <div className="text-xs sm:text-sm leading-relaxed break-words text-left w-full">
+                    {group.words.map((entry, wordIdx) => {
+                      const isAcademic =
+                        !entry.isOfflineDict &&
+                        !entry.id.startsWith('offline_') &&
+                        !entry.isOnlineDict;
+                      const isSaved = Boolean(entry.isFavorite);
+
+                      return (
+                        <React.Fragment key={entry.id}>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openWordDetail(entry, group.displayTr, group.words);
+                            }}
+                            className={`inline font-['Outfit'] text-left rounded-md px-0.5 py-0.5 transition-colors cursor-pointer hover:underline focus:outline-none focus:underline ${
+                              isSaved
+                                ? isDarkMode
+                                  ? 'font-bold text-[#6ee7b7] hover:text-[#a7f3d0]'
+                                  : 'font-bold text-[#15803d] hover:text-[#166534]'
+                                : isAcademic
+                                ? isDarkMode
+                                  ? 'font-semibold text-[#f8fafc] hover:text-[#6ee7b7]'
+                                  : 'font-semibold text-[#0f172a] hover:text-[#15803d]'
+                                : isDarkMode
+                                ? 'font-medium text-[#cbd5e1] hover:text-[#ffffff]'
+                                : 'font-medium text-[#334155] hover:text-[#0f172a]'
+                            }`}
+                            title={`${entry.word} detayını aç`}
+                          >
+                            {entry.word}
+                          </button>
+                          {wordIdx < group.words.length - 1 && (
+                            <span
+                              className={`select-none ${
+                                isDarkMode ? 'text-[#64748b]' : 'text-[#94a3b8]'
+                              }`}
+                            >
+                              ,{' '}
+                            </span>
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <div>
+          {englishFinalRows.slice(0, maxRows).map((item, rowIdx) => {
+            const isActiveRow = activeRowIndex === rowIdx;
+            const primaryPosTag = item.offlinePosLabel
+              ? item.offlinePosLabel.split(',')[0].trim()
+              : getPosTurkishLabel(item.partOfSpeech);
+
+            return (
+              <div
+                key={`${isFloating ? 'fl-' : ''}${item.id}`}
+                id={isFloating ? undefined : `word-card-${item.id}`}
+                role="button"
+                tabIndex={0}
+                onClick={() => openWordDetail(item)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    openWordDetail(item);
+                  }
+                }}
+                className={`grid grid-cols-2 border-b last:border-b-0 transition-colors cursor-pointer ${
+                  isDarkMode
+                    ? `border-[#334155] ${
+                        isActiveRow ? 'bg-[#0f172a]' : 'bg-[#1e293b] hover:bg-[#0f172a]'
+                      }`
+                    : `border-[#e2e8f0] ${
+                        isActiveRow ? 'bg-[#f1f5f9]' : 'bg-[#ffffff] hover:bg-[#f8fafc]'
+                      }`
+                }`}
+              >
+                {/* Left 50% Column: English Word + POS Badge (left-aligned) */}
+                <div
+                  className={`px-3.5 sm:px-4 ${
+                    isFloating ? 'py-2.5' : 'py-3'
+                  } border-r text-left min-w-0 flex flex-wrap items-center gap-1.5 content-center ${
+                    isDarkMode ? 'border-[#334155]' : 'border-[#e2e8f0]'
+                  }`}
+                >
+                  <span
+                    className={`text-sm sm:text-base font-bold font-['Outfit'] leading-snug break-words text-left ${
+                      isDarkMode ? 'text-[#f8fafc]' : 'text-[#0f172a]'
+                    }`}
+                  >
+                    {item.word}
+                  </span>
+                  <span
+                    className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md border leading-tight shrink-0 ${getPosBadgeClass(
+                      item.partOfSpeech
+                    )}`}
+                  >
+                    {primaryPosTag}
+                  </span>
+                  {item.isFavorite && (
+                    <Heart
+                      width={13}
+                      height={13}
+                      fill="#e11d48"
+                      stroke="#e11d48"
+                      className="w-3.5 h-3.5 shrink-0"
+                      aria-label="Defterde"
+                    />
+                  )}
+                </div>
+
+                {/* Right 50% Column: Turkish Meaning (left-aligned right next to divider, wraps cleanly) */}
+                <div
+                  className={`pl-3 sm:pl-4 pr-3.5 sm:pr-4 ${
+                    isFloating ? 'py-2.5' : 'py-3'
+                  } text-left min-w-0 flex items-center`}
+                >
+                  <span
+                    className={`text-xs sm:text-sm font-medium leading-relaxed break-words text-left ${
+                      isDarkMode ? 'text-[#cbd5e1]' : 'text-[#334155]'
+                    }`}
+                  >
+                    {item.trMeaning || item.meaning}
+                  </span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+
   return (
-    <div className="space-y-6 pb-24">
+    <div
+      className={
+        viewMode === 'standard' && !hasSearchInput
+          ? 'flex flex-col gap-3.5 sm:gap-4 min-h-[calc(100dvh-156px)] pb-24'
+          : 'space-y-6 pb-24'
+      }
+    >
       {/* View Switcher: Sözlük Arama vs A-Z Dizin (Fihrist) */}
       <div className="bg-[#ffffff] dark:bg-[#1e293b] rounded-3xl p-2 sm:p-2.5 border border-[#e2e8f0] dark:border-[#334155] shadow-xs transition-colors">
         <div className="grid grid-cols-2 gap-2">
@@ -1209,10 +1366,13 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
           {/* Search & Filter Header Box */}
           <div
             ref={searchBoxContainerRef}
-            className="scroll-mt-20 bg-[#ffffff] dark:bg-[#1e293b] rounded-3xl p-4 sm:p-6 border border-[#e2e8f0] dark:border-[#334155] shadow-sm transition-colors space-y-4"
+            className={`relative z-30 scroll-mt-20 bg-[#ffffff] dark:bg-[#1e293b] rounded-3xl border border-[#e2e8f0] dark:border-[#334155] shadow-sm transition-colors ${
+              hasSearchInput ? 'p-4 sm:p-6 space-y-4' : 'p-3.5 sm:p-5'
+            }`}
           >
-        {/* Instant Search Bar with Mobile Keyboard Alignment & Live Autocomplete Pop-up */}
+        {/* Instant Search Bar with EN->TR / TR->EN Auto-Detection & Floating Live Results Overlay */}
         <form
+          ref={searchFormRef}
           onSubmit={(e) => {
             e.preventDefault();
             handleExplicitSearch();
@@ -1229,27 +1389,28 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
               enterKeyHint="search"
               value={searchQuery}
               onChange={(e) => {
+                const nextVal = e.target.value;
                 shouldClearOnNextTapRef.current = false;
-                setSearchQuery(e.target.value);
-                setShowSuggestions(true);
-                setActiveSuggestionIndex(-1);
+                setSearchQuery(nextVal);
+                if (nextVal === '') {
+                  setManualDirection(null);
+                }
+                setIsFloatingOpen(nextVal.trim().length >= 1);
+                setActiveRowIndex(-1);
                 ensureOfflineDictionaryLoaded();
               }}
               onFocus={() => {
-                setIsInputFocused(true);
                 ensureOfflineDictionaryLoaded();
-                // One-tap auto-clear: if a previous word is in the box when focusing, clear it immediately
-                if (searchQuery.length > 0) {
+                if (shouldClearOnNextTapRef.current && searchQuery.length > 0) {
                   setSearchQuery('');
-                  setShowSuggestions(false);
-                  setActiveSuggestionIndex(-1);
+                  setManualDirection(null);
+                  setIsFloatingOpen(false);
                   setOnlineResults([]);
                   setOnlineErrorReason(null);
                   shouldClearOnNextTapRef.current = false;
-                } else {
-                  setShowSuggestions(true);
+                } else if (searchQuery.trim().length >= 1) {
+                  setIsFloatingOpen(true);
                 }
-                // Smoothly scroll search box near the top so mobile keyboards never cover it or the pop-up
                 setTimeout(() => {
                   searchBoxContainerRef.current?.scrollIntoView({
                     behavior: 'smooth',
@@ -1258,16 +1419,16 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
                 }, 120);
               }}
               onClick={() => {
-                // Also handle tap/click after a suggestion was selected if focus was retained on mobile WebView
                 if (shouldClearOnNextTapRef.current && searchQuery.length > 0) {
                   shouldClearOnNextTapRef.current = false;
                   setSearchQuery('');
-                  setShowSuggestions(false);
-                  setActiveSuggestionIndex(-1);
+                  setManualDirection(null);
+                  setIsFloatingOpen(false);
                   setOnlineResults([]);
                   setOnlineErrorReason(null);
-                  setIsInputFocused(true);
                   inputRef.current?.focus();
+                } else if (searchQuery.trim().length >= 1) {
+                  setIsFloatingOpen(true);
                 }
               }}
               onBlur={() => {
@@ -1278,140 +1439,195 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
               onKeyDown={handleKeyDown}
               placeholder="Kelime veya anlam ara (İngilizce / Türkçe)..."
               className={`preplingo-search-input w-full pl-11 py-3.5 rounded-2xl text-sm sm:text-base font-medium ${
-                searchQuery ? 'pr-20' : 'pr-12'
+                searchQuery ? 'pr-[152px] sm:pr-[160px]' : 'pr-[116px] sm:pr-[124px]'
               }`}
               autoComplete="off"
               spellCheck="false"
             />
-            {searchQuery && (
+
+            {/* Right-side Controls: Clickable EN->TR / TR->EN Badge + Clear X Button + Search Button */}
+            <div className="absolute right-2 inset-y-0 flex items-center gap-1">
               <button
                 type="button"
-                onClick={() => {
-                  shouldClearOnNextTapRef.current = false;
-                  setSearchQuery('');
-                  setShowSuggestions(false);
-                  setOnlineResults([]);
-                  setOnlineErrorReason(null);
-                  inputRef.current?.focus();
-                }}
-                className="absolute right-12 w-8 h-8 rounded-full flex items-center justify-center text-[#475569] dark:text-[#94a3b8] hover:text-[#0f172a] dark:hover:text-[#f8fafc] hover:bg-[#e2e8f0] dark:hover:bg-[#334155] transition-colors cursor-pointer"
-                aria-label="Aramayı temizle"
-                title="Temizle"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={handleToggleDirection}
+                title="Arama yönünü değiştir (EN→TR / TR→EN)"
+                aria-label={`Arama yönü ${effectiveDirection === 'en-tr' ? 'İngilizce-Türkçe' : 'Türkçe-İngilizce'}, değiştirmek için dokunun`}
+                className={`px-2 py-1 rounded-lg border text-[11px] font-extrabold tracking-tight transition-all active:scale-95 cursor-pointer select-none whitespace-nowrap ${
+                  effectiveDirection === 'tr-en'
+                    ? isDarkMode
+                      ? 'bg-[#1e1b4b] text-[#a5b4fc] border-[#4338ca] hover:bg-[#312e81]'
+                      : 'bg-[#eef2ff] text-[#4338ca] border-[#c7d2fe] hover:bg-[#e0e7ff]'
+                    : isDarkMode
+                    ? 'bg-[#064e3b] text-[#6ee7b7] border-[#047857] hover:bg-[#065f46]'
+                    : 'bg-[#ecfdf5] text-[#15803d] border-[#a7f3d0] hover:bg-[#dcfce7]'
+                }`}
               >
-                <X width={16} height={16} fill="none" stroke="#64748b" className="w-4 h-4" />
+                {effectiveDirection === 'en-tr' ? 'EN→TR' : 'TR→EN'}
               </button>
-            )}
-            <button
-              type="button"
-              onClick={() => handleExplicitSearch()}
-              aria-label="Ara"
-              title="Ara"
-              style={{ backgroundColor: '#16a34a', color: '#ffffff' }}
-              className="legacy-btn-green absolute right-2 flex items-center justify-center w-9 h-9 rounded-full bg-[#16a34a] hover:bg-[#15803d] active:scale-95 text-[#ffffff] shadow-sm transition cursor-pointer"
-            >
-              <ArrowRight
-                width={18}
-                height={18}
-                fill="none"
-                stroke="#ffffff"
-                className="w-[18px] h-[18px]"
-                aria-hidden="true"
-              />
-            </button>
+
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    shouldClearOnNextTapRef.current = false;
+                    setSearchQuery('');
+                    setManualDirection(null);
+                    setIsFloatingOpen(false);
+                    setOnlineResults([]);
+                    setOnlineErrorReason(null);
+                    inputRef.current?.focus();
+                  }}
+                  className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                    isDarkMode
+                      ? 'text-[#94a3b8] hover:text-[#f8fafc] hover:bg-[#334155]'
+                      : 'text-[#475569] hover:text-[#0f172a] hover:bg-[#e2e8f0]'
+                  }`}
+                  aria-label="Aramayı temizle"
+                  title="Temizle"
+                >
+                  <X width={16} height={16} fill="none" stroke="currentColor" className="w-4 h-4" />
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => handleExplicitSearch()}
+                aria-label="Ara"
+                title="Ara"
+                style={{ backgroundColor: '#16a34a', color: '#ffffff' }}
+                className="legacy-btn-green flex items-center justify-center w-9 h-9 rounded-full bg-[#16a34a] hover:bg-[#15803d] active:scale-95 text-[#ffffff] shadow-sm transition cursor-pointer shrink-0"
+              >
+                <ArrowRight
+                  width={18}
+                  height={18}
+                  fill="none"
+                  stroke="#ffffff"
+                  className="w-[18px] h-[18px]"
+                  aria-hidden="true"
+                />
+              </button>
+            </div>
           </div>
 
-          {/* Live Autocomplete Floating Pop-up (TOP 8 compact rows, or Did You Mean fallback on 0 matches) */}
-          {showSuggestions &&
-            isInputFocused &&
-            searchQuery.trim().length >= 1 &&
-            (suggestions.length > 0 || didYouMeanSuggestions.length > 0) && (
+          {/* Floating Live Search Results Dropdown (overlays filters directly below search bar while typing) */}
+          {isFloatingOpen &&
+            hasSearchInput &&
+            (totalResultCount > 0 || didYouMeanSuggestions.length > 0) && (
             <div
-              ref={dropdownRef}
-              className="absolute left-0 right-0 top-full mt-1.5 z-50 bg-[#FFFFFF] dark:bg-[#1E293B] rounded-2xl shadow-2xl border-2 border-[#B4C6A6] dark:border-[#334155] overflow-hidden animate-in fade-in slide-in-from-top-1 duration-150"
+              className={`absolute left-0 right-0 top-full mt-1.5 z-50 rounded-2xl border-2 shadow-2xl overflow-hidden flex flex-col max-h-[55dvh] animate-in fade-in slide-in-from-top-1 duration-150 ${
+                isDarkMode
+                  ? 'bg-[#1e293b] border-[#475569]'
+                  : 'bg-[#ffffff] border-[#b4c6a6]'
+              }`}
             >
-              {suggestions.length > 0 ? (
-                <ul className="max-h-72 overflow-y-auto divide-y divide-[#E2F0D9] dark:divide-[#334155]">
-                  {suggestions.map((item, index) => {
-                    const isSelected = activeSuggestionIndex === index;
-                    const primaryPosTag = item.offlinePosLabel
-                      ? item.offlinePosLabel.split(',')[0].trim()
-                      : getPosTurkishLabel(item.partOfSpeech);
-                    return (
-                      <li
-                        key={item.id}
-                        onMouseDown={(e) => {
-                          e.preventDefault();
-                          handleSelectSuggestion(item);
-                        }}
-                        className={`px-3.5 py-2.5 flex items-center justify-between gap-2.5 cursor-pointer transition-colors ${
-                          isSelected
-                            ? 'bg-[#E2F0D9] dark:bg-[#0F172A]'
-                            : 'hover:bg-[#F3F8EE] dark:hover:bg-[#0F172A]'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2 shrink-0 max-w-[58%] min-w-0">
-                          <span className="font-bold font-['Outfit'] text-[#0E2F0E] dark:text-[#F8FAFC] text-sm truncate">
-                            {item.word}
-                          </span>
-                          <span
-                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md border shrink-0 leading-tight ${getPosBadgeClass(
-                              item.partOfSpeech
-                            )}`}
-                          >
-                            {primaryPosTag}
-                          </span>
-                        </div>
-                        <span className="text-xs text-[#475569] dark:text-[#94A3B8] truncate text-right min-w-0 flex-1">
-                          {item.trMeaning}
-                        </span>
-                      </li>
-                    );
-                  })}
-                </ul>
+              {totalResultCount > 0 ? (
+                <>
+                  <div className="overflow-y-auto overscroll-contain flex-1">
+                    {renderSplitResultsTable(25, true)}
+                  </div>
+                  <div
+                    className={`px-3.5 py-2 border-t flex items-center justify-between gap-2 shrink-0 ${
+                      isDarkMode
+                        ? 'bg-[#0f172a] border-[#334155]'
+                        : 'bg-[#f8fafc] border-[#e2e8f0]'
+                    }`}
+                  >
+                    <span
+                      className={`text-[11px] font-semibold ${
+                        isDarkMode ? 'text-[#94a3b8]' : 'text-[#475569]'
+                      }`}
+                    >
+                      {totalResultCount} sonuç bulundu
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsFloatingOpen(false);
+                        inputRef.current?.blur();
+                      }}
+                      className={`text-[11px] font-bold px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
+                        isDarkMode
+                          ? 'text-[#6ee7b7] hover:bg-[#1e293b]'
+                          : 'text-[#15803d] hover:bg-[#dcfce7]'
+                      }`}
+                    >
+                      Filtreleri ve Tümünü Gör
+                    </button>
+                  </div>
+                </>
               ) : (
-                <div className="p-3 space-y-2 bg-[#FFFFFF] dark:bg-[#1E293B]">
-                  <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#0E2F0E] dark:text-[#F8FAFC]">
+                <div
+                  className={`p-3.5 space-y-2.5 overflow-y-auto ${
+                    isDarkMode ? 'bg-[#1e293b]' : 'bg-[#ffffff]'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5 text-xs font-bold">
                     <Sparkles
-                      width={13}
-                      height={13}
+                      width={14}
+                      height={14}
                       fill="none"
                       stroke="currentColor"
-                      className="w-3.5 h-3.5 text-[#388E3C] dark:text-[#818CF8] shrink-0"
+                      className={`w-3.5 h-3.5 shrink-0 ${
+                        isDarkMode ? 'text-[#6ee7b7]' : 'text-[#15803d]'
+                      }`}
                     />
-                    <span>Bunu mu demek istediniz?</span>
+                    <span className={isDarkMode ? 'text-[#f8fafc]' : 'text-[#0e2f0e]'}>
+                      Bunu mu demek istediniz?
+                    </span>
                   </div>
-                  <ul className="divide-y divide-[#E2F0D9] dark:divide-[#334155] rounded-xl border border-[#B4C6A6] dark:border-[#334155] overflow-hidden">
+                  <div
+                    className={`rounded-xl border overflow-hidden divide-y ${
+                      isDarkMode
+                        ? 'bg-[#0f172a] border-[#334155] divide-[#334155]'
+                        : 'bg-[#f8fafc] border-[#cbd5e1] divide-[#e2e8f0]'
+                    }`}
+                  >
                     {didYouMeanSuggestions.map((item) => (
-                      <li
+                      <button
                         key={item.word}
-                        onMouseDown={(e) => {
-                          e.preventDefault();
+                        type="button"
+                        onClick={() => {
+                          setIsFloatingOpen(false);
                           handleSelectDidYouMean(item.word);
                         }}
-                        className="px-3 py-2 flex items-center justify-between gap-2.5 cursor-pointer bg-[#FFFFFF] dark:bg-[#0F172A] hover:bg-[#E2F0D9] dark:hover:bg-[#334155] transition-colors"
+                        className={`w-full grid grid-cols-2 text-left transition-colors cursor-pointer ${
+                          isDarkMode
+                            ? 'hover:bg-[#1e293b]'
+                            : 'hover:bg-[#e2f0d9]/60'
+                        }`}
                       >
-                        <span className="font-bold font-['Outfit'] text-[#0E2F0E] dark:text-[#F8FAFC] text-sm shrink-0">
+                        <span
+                          className={`px-3 py-2 border-r font-bold font-['Outfit'] text-sm break-words ${
+                            isDarkMode
+                              ? 'border-[#334155] text-[#f8fafc]'
+                              : 'border-[#e2e8f0] text-[#0e2f0e]'
+                          }`}
+                        >
                           {item.word}
                         </span>
-                        <span className="text-xs text-[#475569] dark:text-[#94A3B8] truncate text-right">
+                        <span
+                          className={`pl-3 pr-3 py-2 text-xs break-words ${
+                            isDarkMode ? 'text-[#cbd5e1]' : 'text-[#475569]'
+                          }`}
+                        >
                           {item.trMeaning}
                         </span>
-                      </li>
+                      </button>
                     ))}
-                  </ul>
+                  </div>
                 </div>
               )}
             </div>
           )}
         </form>
 
-        {/* Immediate Feedback Card right below the Search Bar when no local prefix/exact match exists (>= 2 chars) */}
+        {/* Immediate Feedback Card right below the Search Bar when 0 matches exist (>= 2 chars) */}
         {!hasExactLocalMatch &&
-          localMatches.length === 0 &&
-          onlineResults.length === 0 &&
+          totalResultCount === 0 &&
           searchQuery.trim().length >= 2 && (
           <div className="pt-1 space-y-2.5">
-            {/* Offline Levenshtein "Bunu mu demek istediniz?" Interactive Suggestion Box */}
+            {/* Offline Levenshtein "Bunu mu demek istediniz?" Interactive Suggestion Box (EN->TR) */}
             {didYouMeanSuggestions.length > 0 && (
               <div className="rounded-2xl p-4 sm:p-5 bg-[#E2F0D9] dark:bg-[#0F172A] border border-[#B4C6A6] dark:border-[#334155] space-y-2.5 animate-in fade-in duration-150">
                 <div className="flex items-center gap-2">
@@ -1441,7 +1657,48 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
               </div>
             )}
 
-            {!isOnline ||
+            {effectiveDirection === 'tr-en' ? (
+              !isOfflineDictLoaded ? (
+                <div className="rounded-2xl p-4 sm:p-5 bg-[#eef2ff] dark:bg-[#1e1b4b] border border-[#c7d2fe] dark:border-[#3730a3] flex items-center gap-3 animate-in fade-in duration-150">
+                  <Loader2 width={20} height={20} fill="none" stroke="#4f46e5" className="w-5 h-5 animate-spin shrink-0" />
+                  <p className="text-sm font-bold text-[#0f172a] dark:text-[#ffffff]">
+                    Genel sözlük yükleniyor...
+                  </p>
+                </div>
+              ) : (
+                <div className="rounded-2xl p-4 sm:p-5 bg-[#f8fafc] dark:bg-[#0f172a] border border-[#e2e8f0] dark:border-[#334155] flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left animate-in fade-in duration-150">
+                  <div className="flex items-center gap-3">
+                    <BookOpen width={20} height={20} fill="none" stroke="#64748b" className="w-5 h-5 shrink-0" />
+                    <p className="text-sm font-semibold text-[#0f172a] dark:text-[#f8fafc]">
+                      &lsquo;{searchQuery.trim()}&rsquo; için Türkçe→İngilizce eşleşme bulunamadı.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setManualDirection('en-tr')}
+                      className="px-3 py-2 rounded-xl text-xs font-bold border border-[#cbd5e1] dark:border-[#334155] bg-[#ffffff] dark:bg-[#1e293b] text-[#0f172a] dark:text-[#f8fafc] hover:bg-[#f1f5f9] dark:hover:bg-[#334155] transition-colors cursor-pointer"
+                    >
+                      EN→TR Ara
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchQuery('');
+                        setManualDirection(null);
+                        setCefrFilter('Tümü');
+                        setPosFilter('all');
+                        setStatusFilter('all');
+                      }}
+                      style={{ backgroundColor: '#16a34a', color: '#ffffff' }}
+                      className="legacy-btn-green px-3.5 py-2 bg-[#16a34a] text-[#ffffff] rounded-xl text-xs font-semibold hover:bg-[#15803d] transition-colors cursor-pointer"
+                    >
+                      Temizle
+                    </button>
+                  </div>
+                </div>
+              )
+            ) : !isOnline ||
             (typeof navigator !== 'undefined' && navigator.onLine === false) ||
             onlineErrorReason === 'offline' ||
             onlineErrorReason === 'network_error' ? (
@@ -1458,6 +1715,7 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
                   type="button"
                   onClick={() => {
                     setSearchQuery('');
+                    setManualDirection(null);
                     setOnlineResults([]);
                     setOnlineErrorReason(null);
                   }}
@@ -1490,6 +1748,7 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
                   type="button"
                   onClick={() => {
                     setSearchQuery('');
+                    setManualDirection(null);
                     setCefrFilter('Tümü');
                     setPosFilter('all');
                     setStatusFilter('all');
@@ -1504,7 +1763,9 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
           </div>
         )}
 
-        {/* Filter Controls Row: CEFR Level & Part of Speech */}
+        {/* Filter Controls Row: CEFR Level & Part of Speech (shown only while searching) */}
+        {hasSearchInput && (
+        <>
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pt-1">
           {/* CEFR Level Segmented Control Tabs */}
           <div className="flex items-center gap-1.5 p-1 bg-[#f1f5f9] dark:bg-[#0f172a] rounded-2xl w-full sm:w-auto">
@@ -1640,10 +1901,17 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
             </div>
           )}
         </div>
+        </>
+        )}
       </div>
 
-      {/* Word Entries List */}
-      {filteredWords.length === 0 ? (
+      {/* Empty Search Home State: 3 Equal-Height Daily Discovery Cards | Active Search: 50/50 Split Dictionary Table */}
+      {!hasSearchInput ? (
+        <DailyDiscoveryCards
+          words={words}
+          onAddWordToFavorites={handleAddDailyWordToFavorites}
+        />
+      ) : totalResultCount === 0 ? (
         searchQuery.trim().length >= 2 ? null : (
           <div className="bg-[#ffffff] dark:bg-[#1e293b] rounded-3xl p-8 text-center border border-[#e2e8f0] dark:border-[#334155] transition-colors">
             <BookOpen width={48} height={48} fill="none" stroke="#94a3b8" className="w-12 h-12 mx-auto mb-3" />
@@ -1651,12 +1919,13 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
               Kelime bulunamadı
             </h3>
             <p className="text-sm text-[#475569] dark:text-[#94a3b8] mt-1 max-w-sm mx-auto">
-              Farklı harflerle aramayı deneyebilir veya filtreyi &quot;Tümü&quot; olarak sıfırlayabilirsiniz.
+              Farklı harflerle aramayı deneyebilir veya arama yönünü değiştirebilirsiniz.
             </p>
             <button
               type="button"
               onClick={() => {
                 setSearchQuery('');
+                setManualDirection(null);
                 setCefrFilter('Tümü');
                 setPosFilter('all');
                 setStatusFilter('all');
@@ -1670,359 +1939,41 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
         )
       ) : (
         <>
-          <div className="grid grid-cols-1 gap-4">
-            {filteredWords.slice(0, visibleBatchCount).map((item) => {
-            const isExpanded = expandedCardId === item.id;
-            const isSpeakingWord = speakingId === `word-${item.id}`;
-            const isSpeakingEx = speakingId === `ex-${item.id}`;
-            const isHighlighted = highlightedWordId === item.id;
-            const isOnlineEntry = Boolean(item.isOnlineDict || item.id.startsWith('online_'));
-            const isOfflineEntry = Boolean(item.isOfflineDict || item.id.startsWith('offline_'));
-            const hasCollocations = Boolean(
-              !isOnlineEntry &&
-              !isOfflineEntry &&
-              Array.isArray(item.collocations) &&
-              item.collocations.length > 0 &&
-              item.collocations.some((c) => typeof c === 'string' && c.trim().length > 0)
-            );
-            const hasTip = Boolean(
-              item.academicNote &&
-              item.academicNote.trim().length > 0 &&
-              !item.isGeneralDict &&
-              !isOnlineEntry &&
-              !isOfflineEntry
-            );
+          {/* 50% Left / 50% Right Split Dictionary Table */}
+          {renderSplitResultsTable(visibleBatchCount, false)}
 
-            return (
-              <article
-                key={item.id}
-                id={`word-card-${item.id}`}
-                className={`group bg-[#ffffff] dark:bg-[#1e293b] rounded-3xl p-5 sm:p-6 border transition-all duration-300 ${
-                  isHighlighted
-                    ? 'ring-4 ring-[#10b981] shadow-2xl border-[#10b981] dark:border-[#34d399] scale-[1.015]'
-                    : 'border-[#e2e8f0] dark:border-[#334155] hover:border-[#10b981] dark:hover:border-[#34d399] shadow-xs hover:shadow-md'
-                }`}
-              >
-                {/* Header Row: English Word + Phonetic + Vibrant Badges + Audio (ONLY English) + Status Indicator + Bookmark */}
-                <div className="flex items-start justify-between gap-3">
-                  <div className="space-y-1.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="text-2xl sm:text-3xl font-bold font-['Outfit'] text-[#0f172a] dark:text-[#f8fafc] tracking-tight">
-                        {item.word}
-                      </h2>
-
-                      {/* ENGLISH Word Audio Speaker Button */}
-                      <button
-                        type="button"
-                        onClick={() => handleSpeakEnglish(item.word, `word-${item.id}`)}
-                        className={`p-1.5 rounded-xl text-[#64748b] hover:text-[#4f46e5] hover:bg-[#eef2ff] dark:hover:bg-[#1e1b4b] transition-colors ${
-                          isSpeakingWord ? 'text-[#4f46e5] bg-[#eef2ff] dark:bg-[#1e1b4b] animate-pulse' : ''
-                        }`}
-                        title="İngilizce kelime telaffuzunu dinle"
-                        aria-label={`İngilizce telaffuz: ${item.word}`}
-                      >
-                        <Volume2
-                          width={20}
-                          height={20}
-                          fill="none"
-                          stroke={isSpeakingWord ? '#4f46e5' : '#64748b'}
-                          className="w-5 h-5"
-                        />
-                      </button>
-
-                      {item.isOnlineDict && item.phonetic && (
-                        <span className="text-xs sm:text-sm font-mono text-[#64748b] dark:text-[#94a3b8]">
-                          {item.phonetic}
-                        </span>
-                      )}
-                    </div>
-
-                    {/* Part of Speech & CEFR Level Badges & Status */}
-                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                      {/* CEFR Badge or Offline/Online Sözlük Badge */}
-                      {isOnlineEntry ? (
-                        <>
-                          <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-lg bg-[#f0fdfa] dark:bg-[#042f2e] text-[#0f766e] dark:text-[#5eead4] border border-[#5eead4] dark:border-[#115e59] flex items-center gap-1">
-                            <Globe width={14} height={14} fill="none" stroke="#0d9488" className="w-3.5 h-3.5" />
-                            <span>Çevrimiçi Sözlük 🌐</span>
-                          </span>
-                          <span
-                            className={`text-[11px] px-2.5 py-0.5 rounded-lg ${getPosBadgeClass(
-                              item.partOfSpeech
-                            )}`}
-                          >
-                            {getPosTurkishLabel(item.partOfSpeech)}
-                          </span>
-                        </>
-                      ) : isOfflineEntry ? (
-                        <>
-                          <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-lg bg-[#E2F0D9] dark:bg-[#0F172A] text-[#0E2F0E] dark:text-[#F8FAFC] border border-[#B4C6A6] dark:border-[#334155] flex items-center gap-1">
-                            <span>Çevrimdışı Sözlük 📖</span>
-                          </span>
-                          <span
-                            className={`text-[11px] px-2.5 py-0.5 rounded-lg ${getPosBadgeClass(
-                              item.partOfSpeech
-                            )}`}
-                          >
-                            {item.offlinePosLabel || getPosTurkishLabel(item.partOfSpeech)}
-                          </span>
-                        </>
-                      ) : item.isGeneralDict ? (
-                        <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-lg bg-[#f0f9ff] dark:bg-[#082f49] text-[#0369a1] dark:text-[#7dd3fc] border border-[#7dd3fc] dark:border-[#075985] flex items-center gap-1">
-                          <BookOpen width={14} height={14} fill="none" stroke="#0284c7" className="w-3.5 h-3.5" />
-                          <span>Genel Sözlük</span>
-                        </span>
-                      ) : (
-                        <>
-                          <span
-                            className={`text-[11px] uppercase px-2.5 py-0.5 rounded-lg tracking-wide ${getCefrBadgeClass(
-                              item.cefrLevel
-                            )}`}
-                          >
-                            {item.cefrLevel}
-                          </span>
-
-                          {/* Part of Speech Badge - Vibrant Domain Colors */}
-                          <span
-                            className={`text-[11px] px-2.5 py-0.5 rounded-lg ${getPosBadgeClass(
-                              item.partOfSpeech
-                            )}`}
-                          >
-                            {getPosTurkishLabel(item.partOfSpeech)}
-                          </span>
-
-                          {/* Word Status Indicator: Öğrenildi or Çalışılıyor */}
-                          {onUpdateStatus && (
-                            <div className="inline-flex items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  onUpdateStatus(
-                                    item.id,
-                                    item.status === 'ogrenildi' ? 'calisiliyor' : 'ogrenildi'
-                                  )
-                                }
-                                className={`text-[10px] font-bold px-2.5 py-0.5 rounded-lg border flex items-center gap-1 transition-all ${
-                                  item.status === 'ogrenildi'
-                                    ? 'bg-[#ecfdf5] dark:bg-[#022c22] text-[#15803d] dark:text-[#6ee7b7] border-[#a7f3d0] dark:border-[#065f46] hover:bg-[#d1fae5]'
-                                    : 'bg-[#fffbeb] dark:bg-[#451a03] text-[#b45309] dark:text-[#fcd34d] border-[#fde68a] dark:border-[#92400e] hover:bg-[#fef3c7]'
-                                }`}
-                                title="Durumu değiştir"
-                              >
-                                {item.status === 'ogrenildi' ? (
-                                  <>
-                                    <CheckCircle2 width={14} height={14} fill="none" stroke="#16a34a" className="w-3.5 h-3.5" />
-                                    <span>Öğrenildi</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <Clock width={14} height={14} fill="none" stroke="#d97706" className="w-3.5 h-3.5" />
-                                    <span>Çalışılıyor</span>
-                                  </>
-                                )}
-                              </button>
-                            </div>
-                          )}
-
-                          {item.isCustom && (
-                            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-[#f1f5f9] dark:bg-[#1e293b] text-[#475569] dark:text-[#cbd5e1]">
-                              Özel
-                            </span>
-                          )}
-                        </>
-                      )}
-                    </div>
-
-                    {/* Verb Forms (V1 / V2 / V3) or Regular Verb Badge (Prep Cards only) */}
-                    {!isOfflineEntry && (
-                      <VerbConjugationBadge
-                        word={item.word}
-                        type={item.type}
-                        partOfSpeech={item.partOfSpeech}
-                      />
-                    )}
-                  </div>
-
-                  {/* Heart (Defterim) Save Button */}
-                  <button
-                    type="button"
-                    onClick={() => onToggleFavorite(item.id, item)}
-                    className={`p-2 rounded-xl border transition-all active:scale-110 cursor-pointer shrink-0 ${
-                      item.isFavorite
-                        ? 'bg-[#fff1f2] dark:bg-[#4c0519] border-[#fecdd3] dark:border-[#9f1239] text-[#e11d48] dark:text-[#fb7185]'
-                        : 'border-transparent text-[#64748B] dark:text-[#94A3B8] hover:text-[#e11d48] dark:hover:text-[#fb7185] hover:bg-[#fff1f2] dark:hover:bg-[#4c0519]/40'
-                    }`}
-                    title={item.isFavorite ? 'Defterimden Çıkar' : 'Deftere Ekle'}
-                    aria-label={item.isFavorite ? 'Defterimden Çıkar' : 'Deftere Ekle'}
-                  >
-                    <Heart
-                      width={20}
-                      height={20}
-                      fill={item.isFavorite ? '#e11d48' : 'none'}
-                      stroke={item.isFavorite ? '#e11d48' : '#64748B'}
-                      className={`w-5 h-5 transition-colors ${item.isFavorite ? '' : 'dark:stroke-current'}`}
-                    />
-                  </button>
-                </div>
-
-                {/* Primary Turkish Meaning */}
-                <div className="mt-4 pt-3.5 border-t border-[#f1f5f9] dark:border-[#334155]">
-                  <p className="text-base sm:text-lg font-bold text-[#0f172a] dark:text-[#f8fafc]">
-                    {item.trMeaning}
-                  </p>
-                </div>
-
-                {/* Clean Offline Dictionary Card (word + badge + type + meaning ONLY) vs General vs Rich Prep Card */}
-                {isOfflineEntry ? null : item.isGeneralDict ? (
-                  <div className="mt-3.5 py-2.5 px-3.5 rounded-2xl bg-[#f8fafc] dark:bg-[#0f172a] border border-[#e2e8f0] dark:border-[#334155] text-xs text-[#475569] dark:text-[#94a3b8] flex items-center gap-2">
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#94a3b8] shrink-0" />
-                    <span>Temel sözlük kaydı (Hazırlık kartı bulunmamaktadır).</span>
-                  </div>
-                ) : (
-                  <>
-                    {/* English Example Sentence (WITH ENGLISH AUDIO) & Turkish Translation (only shown if a real example exists) */}
-                    {item.enExample && item.enExample.trim().length > 0 && (
-                      <div className="mt-3.5 bg-[#f8fafc] dark:bg-[#0f172a] rounded-2xl p-4 sm:p-5 border border-[#e2e8f0] dark:border-[#334155] space-y-2">
-                        <div className="flex items-start justify-between gap-2">
-                          <p className="text-sm sm:text-base font-semibold text-[#0f172a] dark:text-[#f8fafc] leading-relaxed">
-                            &quot;{item.enExample}&quot;
-                          </p>
-                          {/* ENGLISH Example Sentence Audio Speaker Button */}
-                          <button
-                            type="button"
-                            onClick={() => handleSpeakEnglish(item.enExample, `ex-${item.id}`)}
-                            className={`p-1.5 shrink-0 rounded-xl text-[#475569] hover:text-[#16a34a] hover:bg-[#ecfdf5] dark:hover:bg-[#334155] transition-colors ${
-                              isSpeakingEx ? 'text-[#16a34a] animate-pulse' : ''
-                            }`}
-                            title="İngilizce örnek cümleyi dinle"
-                          >
-                            <Volume2
-                              width={16}
-                              height={16}
-                              fill="none"
-                              stroke={isSpeakingEx ? '#16a34a' : '#64748b'}
-                              className="w-4 h-4"
-                            />
-                          </button>
-                        </div>
-                        {/* Turkish translation of example sentence (NO AUDIO BUTTON) */}
-                        {item.trExample && item.trExample.trim().length > 0 && (
-                          <p className="text-xs sm:text-sm text-[#475569] dark:text-[#94a3b8] italic">
-                            &quot;{item.trExample}&quot;
-                          </p>
-                        )}
-                      </div>
-                    )}
-
-                    {/* Academic Prep Notes & Collocations Expandable Drawer */}
-                    {(hasTip || hasCollocations) && (
-                      <div className="mt-3.5 pt-2">
-                        {isExpanded ? (
-                          <div className="space-y-3 pt-2.5 border-t border-dashed border-[#e2e8f0] dark:border-[#334155] animate-in fade-in duration-150">
-                            {hasTip && (
-                              <div className="flex items-start gap-2.5 text-xs bg-[#fffbeb] dark:bg-[#451a03] p-3.5 rounded-2xl border border-[#fde68a] dark:border-[#92400e] text-[#451a03] dark:text-[#fef3c7]">
-                                <Sparkles width={16} height={16} fill="none" stroke="#d97706" className="w-4 h-4 shrink-0 mt-0.5" />
-                                <div>
-                                  <strong className="font-bold block mb-0.5 text-[#451a03] dark:text-[#fde68a]">Hazırlık Sınavı İpucu:</strong>
-                                  <span className="leading-relaxed text-[#78350f] dark:text-[#fef3c7]">{item.academicNote}</span>
-                                </div>
-                              </div>
-                            )}
-
-                            {hasCollocations && item.collocations && (
-                              <div className="text-xs text-[#475569] dark:text-[#94a3b8]">
-                                <span className="font-bold text-[#0f172a] dark:text-[#f8fafc] block mb-1.5">
-                                  Sık Kullanılan Birlikte Kullanımlar (Collocations):
-                                </span>
-                                <div className="flex flex-wrap gap-1.5">
-                                  {item.collocations.filter(Boolean).map((col, idx) => (
-                                    <span
-                                      key={idx}
-                                      className="bg-[#ffffff] dark:bg-[#0f172a] px-2.5 py-1 rounded-xl border border-[#e2e8f0] dark:border-[#334155] text-[#0f172a] dark:text-[#f8fafc] font-mono text-[11px] shadow-2xs"
-                                    >
-                                      {col}
-                                    </span>
-                                  ))}
-                                </div>
-                              </div>
-                            )}
-                          </div>
-                        ) : null}
-
-                        {/* Toggle Details Button & Quick Practice CTA */}
-                        <div className="flex items-center justify-between pt-2">
-                          <button
-                            type="button"
-                            onClick={() => setExpandedCardId(isExpanded ? null : item.id)}
-                            className="text-xs font-semibold text-[#475569] hover:text-[#4f46e5] dark:text-[#94a3b8] dark:hover:text-[#818cf8] flex items-center gap-1 transition-colors"
-                          >
-                            {isExpanded ? (
-                              <>
-                                <span>Gizle</span>
-                                <ChevronUp width={14} height={14} fill="none" stroke="#64748b" className="w-3.5 h-3.5" />
-                              </>
-                            ) : (
-                              <>
-                                <span>
-                                  {hasTip && hasCollocations
-                                    ? 'Akademik İpuçları ve Birlikte Kullanımlar'
-                                    : hasCollocations
-                                    ? 'Birlikte Kullanımlar (Collocations)'
-                                    : 'Hazırlık Sınavı İpucu'}
-                                </span>
-                                <ChevronDown width={14} height={14} fill="none" stroke="#64748b" className="w-3.5 h-3.5" />
-                              </>
-                            )}
-                          </button>
-
-                          {onPracticeWord && (
-                            <button
-                              type="button"
-                              onClick={() => onPracticeWord(item)}
-                              className="text-xs font-bold text-[#4f46e5] dark:text-[#818cf8] hover:underline flex items-center gap-1.5"
-                            >
-                              <Mic width={14} height={14} fill="none" stroke="#4f46e5" className="w-3.5 h-3.5" />
-                              <span>Telaffuz Testi Yap</span>
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Sleek footer for cards without tips or collocations */}
-                    {!hasTip && !hasCollocations && onPracticeWord && (
-                      <div className="mt-3 pt-2 border-t border-[#f1f5f9] dark:border-[#334155] flex justify-end">
-                        <button
-                          type="button"
-                          onClick={() => onPracticeWord(item)}
-                          className="text-xs font-bold text-[#16a34a] dark:text-[#34d399] hover:underline flex items-center gap-1.5"
-                        >
-                          <Mic width={14} height={14} fill="none" stroke="#16a34a" className="w-3.5 h-3.5" />
-                          <span>Telaffuz Testi Yap</span>
-                        </button>
-                      </div>
-                    )}
-                  </>
-                )}
-              </article>
-            );
-          })}
-        </div>
-
-          {filteredWords.length > visibleBatchCount && (
+          {totalResultCount > visibleBatchCount && (
             <div className="pt-2 pb-4 text-center">
               <button
                 type="button"
                 onClick={() => setVisibleBatchCount((prev) => prev + 30)}
                 className="w-full sm:w-auto px-8 py-3.5 rounded-2xl bg-[#ffffff] dark:bg-[#1e293b] border border-[#e2e8f0] dark:border-[#334155] text-sm font-bold text-[#16a34a] dark:text-[#34d399] hover:bg-[#f8fafc] dark:hover:bg-[#334155] shadow-xs hover:shadow-md transition-all cursor-pointer inline-flex items-center justify-center gap-2"
               >
-                <span>Daha Fazla Kelime Göster</span>
+                <span>Daha Fazla Sonuç Göster</span>
               </button>
             </div>
           )}
         </>
       )}
         </>
+      )}
+
+      {/* Word Detail Modal (opens on row click or individual English word click in TR->EN mode) */}
+      {activeDetailWord && (
+        <DictionaryWordDetailModal
+          word={activeDetailWord}
+          groupLabel={detailModalState?.groupLabel}
+          siblingWords={activeDetailSiblings}
+          onSelectSibling={(nextWord) =>
+            setDetailModalState((prev) =>
+              prev ? { ...prev, word: nextWord } : { word: nextWord }
+            )
+          }
+          onClose={() => setDetailModalState(null)}
+          onToggleFavorite={onToggleFavorite}
+          onUpdateStatus={onUpdateStatus}
+          onPracticeWord={onPracticeWord}
+        />
       )}
     </div>
   );
