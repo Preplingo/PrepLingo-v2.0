@@ -332,52 +332,44 @@ html:not(.dark) .border-\[\#16a34a\] {
   background-color: #020617;
 }
 
-/* Prominent Search Bar (Strict Solid HEX + 2px Solid Border, Zero RGBA/Shadow) */
+/* Prominent Pure White Search Bar (Both Light & Dark Modes for Maximum Contrast) */
 .preplingo-search-input {
-  background-color: #ffffff;
-  background-color: var(--pl-surface);
-  color: #0e2f0e;
-  color: var(--pl-text);
+  background-color: #ffffff !important;
+  color: #0f172a !important;
+  caret-color: #0f172a;
   border: 2px solid #388e3c;
-  border-color: var(--pl-primary);
-  box-shadow: none;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  box-shadow: 0 4px 14px rgba(14, 47, 14, 0.1), 0 1px 3px rgba(14, 47, 14, 0.06);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .preplingo-search-input::placeholder {
-  color: #2d4a2d;
-  color: var(--pl-text-secondary);
+  color: #64748b !important;
+  opacity: 1;
 }
 
 .preplingo-search-input:focus {
-  outline: 2px solid #2e7d32;
-  outline-offset: 0px;
+  outline: none;
   border-color: #2e7d32;
-  border-color: var(--pl-primary-hover);
-  box-shadow: none;
+  box-shadow: 0 0 0 3px rgba(56, 142, 60, 0.2), 0 6px 18px rgba(14, 47, 14, 0.12);
 }
 
 .dark .preplingo-search-input {
-  background-color: #1e293b;
-  background-color: var(--pl-surface);
-  color: #f8fafc;
-  color: var(--pl-text);
-  border: 2px solid #4f46e5;
-  border-color: var(--pl-primary);
-  box-shadow: none;
+  background-color: #ffffff !important;
+  color: #0f172a !important;
+  caret-color: #0f172a;
+  border: 2px solid #94a3b8;
+  box-shadow: 0 8px 24px rgba(2, 6, 23, 0.5), 0 2px 6px rgba(2, 6, 23, 0.35);
 }
 
 .dark .preplingo-search-input::placeholder {
-  color: #94a3b8;
-  color: var(--pl-text-secondary);
+  color: #64748b !important;
+  opacity: 1;
 }
 
 .dark .preplingo-search-input:focus {
-  outline: 2px solid #3f51b5;
-  outline-offset: 0px;
-  border-color: #3f51b5;
-  border-color: var(--pl-primary-hover);
-  box-shadow: none;
+  outline: none;
+  border-color: #6366f1;
+  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.35), 0 8px 24px rgba(2, 6, 23, 0.55);
 }
 
 /* Primary Action Buttons & Active Tabs:

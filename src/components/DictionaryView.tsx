@@ -2,20 +2,13 @@ import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
   Search,
   X,
-  Volume2,
-  Bookmark,
   Heart,
-  ChevronDown,
-  ChevronUp,
   Sparkles,
   BookOpen,
-  Mic,
   CheckCircle2,
   Clock,
   Filter,
-  ArrowUpRight,
   ArrowRight,
-  BookA,
   Globe,
   Loader2,
   WifiOff
@@ -27,10 +20,8 @@ import {
   toTurkishLower,
   hasTurkishSpecificChars,
 } from '../utils/turkishSearch';
-import { speakText } from '../utils/textToSpeech';
 import { registerBackHandler, notifyOverlayOpened } from '../utils/backButtonGuard';
-import { getCefrBadgeClass, getPosBadgeClass, getPosTurkishLabel } from '../utils/themeBadges';
-import { VerbConjugationBadge } from '../utils/verbConjugation';
+import { getPosBadgeClass, getPosTurkishLabel } from '../utils/themeBadges';
 import {
   offlineDictionary,
   searchOfflineDictionaryEnglish,
@@ -39,7 +30,6 @@ import {
   PREP_CARD_WORD_SET,
 } from '../data/offlineDictionaryLoader';
 import { lookupOnlineDictionary, getCachedOnlineWord } from '../utils/onlineDictionary';
-import { compareWordsAlphabetically } from '../data/initialWords';
 import { findDidYouMeanSuggestions } from '../utils/didYouMean';
 import {
   detectSearchDirection,
@@ -50,8 +40,6 @@ import {
 } from '../utils/dictionarySearchEngine';
 import { DailyDiscoveryCards } from './DailyDiscoveryCards';
 import { DictionaryWordDetailModal } from './DictionaryWordDetailModal';
-
-const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
 
 const matchesPartOfSpeechFilter = (item: WordEntry, filter: PosFilter): boolean => {
   if (filter === 'all') return true;
@@ -71,16 +59,6 @@ interface DictionaryViewProps {
   onPracticeWord?: (word: WordEntry) => void;
 }
 
-const getPosAbbr = (pos: string) => {
-  switch (pos) {
-    case 'noun': return 'n';
-    case 'verb': return 'v';
-    case 'adjective': return 'adj';
-    case 'adverb': return 'adv';
-    default: return pos;
-  }
-};
-
 export const DictionaryView: React.FC<DictionaryViewProps> = ({
   words,
   onToggleFavorite,
@@ -88,9 +66,6 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
   onUpdateStatus,
   onPracticeWord,
 }) => {
-  // View mode switcher: standard (Sözlük Arama) vs directory (A-Z Dizin)
-  const [viewMode, setViewMode] = useState<'standard' | 'directory'>('standard');
-
   // Track background async load state of external public/sozluk.json offline dictionary
   const [isOfflineDictLoaded, setIsOfflineDictLoaded] = useState(() =>
     offlineDictionary.getIsLoaded()
@@ -124,17 +99,11 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
     return set;
   }, [prepCardWords]);
 
-  // Directory Mode states: default Part of Speech is 'verb' (Fiil) as requested
-  const [directoryPos, setDirectoryPos] = useState<PosFilter>('verb');
-  const [selectedLetter, setSelectedLetter] = useState<string>('A');
-  const [expandedDirCardId, setExpandedDirCardId] = useState<string | null>(null);
-
   const [searchQuery, setSearchQuery] = useState('');
   const [manualDirection, setManualDirection] = useState<SearchDirection | null>(null);
   const [cefrFilter, setCefrFilter] = useState<CefrFilter>('Tümü');
   const [posFilter, setPosFilter] = useState<PosFilter>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'ogrenildi' | 'calisiliyor'>('all');
-  const [speakingId, setSpeakingId] = useState<string | null>(null);
 
   // Live dark/light mode tracking for high-contrast split table & modal rendering
   const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
@@ -269,32 +238,6 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
     setVisibleBatchCount(30);
     setActiveRowIndex(-1);
   }, [searchQuery, effectiveDirection, cefrFilter, posFilter, statusFilter]);
-
-  // Compute word counts per letter for the alphabet selector given the current directory POS filter
-  const letterCounts = useMemo(() => {
-    const counts: Record<string, number> = {};
-    for (const char of ALPHABET) {
-      counts[char] = 0;
-    }
-    for (const w of words) {
-      if (!matchesPartOfSpeechFilter(w, directoryPos)) continue;
-      const firstChar = w.word.trim().charAt(0).toUpperCase();
-      if (counts[firstChar] !== undefined) {
-        counts[firstChar]++;
-      }
-    }
-    return counts;
-  }, [words, directoryPos]);
-
-  // Words matching the selected letter and directory POS filter (always strictly A-Z)
-  const directoryWords = useMemo(() => {
-    return words
-      .filter((w) => {
-        if (!matchesPartOfSpeechFilter(w, directoryPos)) return false;
-        return w.word.trim().toUpperCase().startsWith(selectedLetter);
-      })
-      .sort(compareWordsAlphabetically);
-  }, [words, directoryPos, selectedLetter]);
 
   // Helper to apply CEFR / POS / Status filters on Prep Cards
   const filterPrepCardsByControls = (list: WordEntry[]): WordEntry[] =>
@@ -461,7 +404,6 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
     const trimmedQuery = searchQuery.trim();
 
     if (
-      viewMode !== 'standard' ||
       effectiveDirection !== 'en-tr' ||
       hasTurkishSpecificChars(trimmedQuery) ||
       trimmedQuery.length < 2 ||
@@ -533,7 +475,6 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
     effectiveDirection,
     hasExactLocalMatch,
     isOfflineDictLoaded,
-    viewMode,
     isOnline,
     searchSubmitCount,
   ]);
@@ -557,11 +498,10 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
     });
   };
 
-  // Layer 1 Back Button handler: close detail modal, floating live list, expanded directory card, or active search query before exiting
+  // Layer 1 Back Button handler: close detail modal, floating live list, or active search query before exiting
   const backStateRef = useRef({
     hasDetailModal: false,
     isFloatingVisible: false,
-    expandedDirCardId: null as string | null,
     hasSearchQuery: false,
   });
 
@@ -572,13 +512,12 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
     backStateRef.current = {
       hasDetailModal,
       isFloatingVisible,
-      expandedDirCardId,
       hasSearchQuery,
     };
-    if (hasDetailModal || isFloatingVisible || expandedDirCardId !== null || hasSearchQuery) {
+    if (hasDetailModal || isFloatingVisible || hasSearchQuery) {
       notifyOverlayOpened();
     }
-  }, [detailModalState, isFloatingOpen, expandedDirCardId, searchQuery]);
+  }, [detailModalState, isFloatingOpen, searchQuery]);
 
   useEffect(() => {
     return registerBackHandler(() => {
@@ -591,10 +530,6 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
         setIsFloatingOpen(false);
         setActiveRowIndex(-1);
         inputRef.current?.blur();
-        return true;
-      }
-      if (state.expandedDirCardId !== null) {
-        setExpandedDirCardId(null);
         return true;
       }
       if (state.hasSearchQuery) {
@@ -681,14 +616,6 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
       e.preventDefault();
       setActiveRowIndex((prev) => (prev > 0 ? prev - 1 : visibleCount - 1));
     }
-  };
-
-  // Pronunciation handler - ONLY used for English target words and English example sentences
-  const handleSpeakEnglish = (text: string, id: string) => {
-    setSpeakingId(id);
-    speakText(text, 'en-US', 1.0, () => {
-      setSpeakingId(null);
-    });
   };
 
   const hasSearchInput = searchQuery.trim().length > 0;
@@ -949,428 +876,17 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
   return (
     <div
       className={
-        viewMode === 'standard' && !hasSearchInput
-          ? 'flex flex-col gap-3.5 sm:gap-4 min-h-[calc(100dvh-156px)] pb-24'
-          : 'space-y-6 pb-24'
+        !hasSearchInput
+          ? 'flex flex-col gap-3.5 sm:gap-4 min-h-[calc(100dvh-136px)] pb-24'
+          : 'space-y-4 sm:space-y-5 pb-24'
       }
     >
-      {/* View Switcher: Sözlük Arama vs A-Z Dizin (Fihrist) */}
-      <div className="bg-[#ffffff] dark:bg-[#1e293b] rounded-3xl p-2 sm:p-2.5 border border-[#e2e8f0] dark:border-[#334155] shadow-xs transition-colors">
-        <div className="grid grid-cols-2 gap-2">
-          <button
-            type="button"
-            onClick={() => setViewMode('standard')}
-            style={viewMode === 'standard' ? { backgroundColor: '#16a34a', color: '#ffffff' } : undefined}
-            className={`flex items-center justify-center gap-2 py-2.5 px-4 rounded-2xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
-              viewMode === 'standard'
-                ? 'legacy-btn-green bg-[#16a34a] text-[#ffffff] shadow-md'
-                : 'bg-[#f8fafc] dark:bg-[#0f172a] text-[#475569] dark:text-[#94a3b8] hover:text-[#0f172a] dark:hover:text-[#f8fafc] hover:bg-[#ecfdf5] dark:hover:bg-[#334155]'
-            }`}
-          >
-            <Search
-              width={16}
-              height={16}
-              fill="none"
-              stroke={viewMode === 'standard' ? '#ffffff' : '#16a34a'}
-              className="w-4 h-4 shrink-0"
-            />
-            <span>Sözlük Arama</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode('directory')}
-            style={viewMode === 'directory' ? { backgroundColor: '#16a34a', color: '#ffffff' } : undefined}
-            className={`flex items-center justify-center gap-2 py-2.5 px-4 rounded-2xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
-              viewMode === 'directory'
-                ? 'legacy-btn-green bg-[#16a34a] text-[#ffffff] shadow-md'
-                : 'bg-[#f8fafc] dark:bg-[#0f172a] text-[#475569] dark:text-[#94a3b8] hover:text-[#0f172a] dark:hover:text-[#f8fafc] hover:bg-[#ecfdf5] dark:hover:bg-[#334155]'
-            }`}
-          >
-            <BookA
-              width={16}
-              height={16}
-              fill="none"
-              stroke={viewMode === 'directory' ? '#ffffff' : '#16a34a'}
-              className="w-4 h-4 shrink-0"
-            />
-            <span>A-Z Dizin (Fihrist)</span>
-          </button>
-        </div>
-      </div>
-
-      {viewMode === 'directory' ? (
-        /* A-Z Directory / Glossary Mode */
-        <div className="space-y-6">
-          {/* Directory Filter Box: Part of Speech + Alphabet Selector */}
-          <div className="bg-[#ffffff] dark:bg-[#1e293b] rounded-3xl p-4 sm:p-6 border border-[#e2e8f0] dark:border-[#334155] shadow-sm space-y-4 transition-colors">
-            {/* Top filter bar: Part of Speech buttons ("Tümü", "Fiil", "İsim", "Sıfat", "Zarf"), with "Fiil" selected by DEFAULT */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h3 className="text-sm font-bold text-[#0f172a] dark:text-[#f8fafc] flex items-center gap-1.5">
-                  <Filter width={16} height={16} fill="none" stroke="#16a34a" className="w-4 h-4 shrink-0" />
-                  <span>Sözcük Türü (Fihrist)</span>
-                </h3>
-                <p className="text-xs text-[#475569] dark:text-[#94a3b8] mt-0.5">
-                  Fihristte listelemek istediğiniz sözcük türünü seçin
-                </p>
-              </div>
-
-              {/* Part of Speech buttons: Tümü, Fiil (Default), İsim, Sıfat, Zarf */}
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 scrollbar-none text-xs">
-                {[
-                  { id: 'all', label: 'Tümü' },
-                  { id: 'verb', label: 'Fiil' },
-                  { id: 'noun', label: 'İsim' },
-                  { id: 'adjective', label: 'Sıfat' },
-                  { id: 'adverb', label: 'Zarf' },
-                ].map((p) => {
-                  const isActive = directoryPos === p.id;
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => setDirectoryPos(p.id as PosFilter)}
-                      style={isActive ? { backgroundColor: '#16a34a', color: '#ffffff' } : undefined}
-                      className={`px-3.5 py-2 rounded-xl text-xs tracking-tight transition-all shrink-0 cursor-pointer ${
-                        isActive
-                          ? 'legacy-btn-green bg-[#16a34a] text-[#ffffff] font-bold shadow-md'
-                          : 'bg-[#f1f5f9] dark:bg-[#0f172a] text-[#475569] dark:text-[#94a3b8] hover:bg-[#e2e8f0] dark:hover:bg-[#334155] font-medium'
-                      }`}
-                    >
-                      {p.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Sub-header / Alphabet Selector: Clean wrap-around grid of uppercase letters A to Z */}
-            <div className="pt-3 border-t border-[#f1f5f9] dark:border-[#334155]">
-              <div className="flex items-center justify-between mb-2.5">
-                <span className="text-xs font-semibold text-[#475569] dark:text-[#94a3b8]">
-                  Harf Seçin (A - Z):
-                </span>
-                <span className="text-xs font-mono text-[#16a34a] dark:text-[#34d399] font-bold">
-                  Seçili Harf: &quot;{selectedLetter}&quot;
-                </span>
-              </div>
-
-              <div className="grid grid-cols-7 sm:grid-cols-9 md:grid-cols-13 gap-1.5">
-                {ALPHABET.map((char) => {
-                  const isSelected = selectedLetter === char;
-                  const count = letterCounts[char] || 0;
-                  const hasWords = count > 0;
-
-                  return (
-                    <button
-                      key={char}
-                      type="button"
-                      onClick={() => {
-                        setSelectedLetter(char);
-                        setExpandedDirCardId(null);
-                      }}
-                      style={isSelected ? { backgroundColor: '#16a34a', color: '#ffffff' } : undefined}
-                      className={`h-10 rounded-xl flex items-center justify-center transition-all cursor-pointer select-none ${
-                        isSelected
-                          ? 'legacy-btn-green bg-[#16a34a] text-[#ffffff] font-bold shadow-md z-10'
-                          : hasWords
-                          ? 'bg-[#f1f5f9] dark:bg-[#0f172a] text-[#0f172a] dark:text-[#f8fafc] hover:bg-[#ecfdf5] dark:hover:bg-[#334155] hover:text-[#16a34a] font-semibold'
-                          : 'bg-[#f8fafc] dark:bg-[#0f172a] text-[#94a3b8] dark:text-[#475569] hover:bg-[#f1f5f9] font-normal'
-                      }`}
-                      title={`${char} harfi`}
-                    >
-                      <span className="text-xs sm:text-sm leading-none font-bold">{char}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-
-          {/* Directory Word Entries Header */}
-          <div className="flex items-center justify-between px-2 text-xs text-[#475569] dark:text-[#94a3b8]">
-            <div>
-              <span className="font-bold text-[#0f172a] dark:text-[#f8fafc] text-sm sm:text-base">
-                &quot;{selectedLetter}&quot; Harfi Fihristi
-              </span>
-              <span className="ml-2 font-medium">
-                ({directoryPos === 'all' ? 'Tüm Türler' : getPosTurkishLabel(directoryPos)})
-              </span>
-            </div>
-          </div>
-
-          {/* Directory Word List or Empty State */}
-          {directoryWords.length === 0 ? (
-            <div className="bg-[#ffffff] dark:bg-[#1e293b] rounded-3xl p-8 sm:p-12 text-center border border-[#e2e8f0] dark:border-[#334155] transition-colors">
-              <BookOpen width={48} height={48} fill="none" stroke="#94a3b8" className="w-12 h-12 mx-auto mb-3" />
-              <h3 className="text-base font-bold text-[#0f172a] dark:text-[#f8fafc]">
-                Bu harf ile başlayan kelime bulunamadı.
-              </h3>
-              <p className="text-sm text-[#475569] dark:text-[#94a3b8] mt-1 max-w-sm mx-auto">
-                &quot;{selectedLetter}&quot; harfi ile başlayan {directoryPos === 'all' ? '' : getPosTurkishLabel(directoryPos).toLowerCase() + ' '}kelime mevcut veri setinde yer almıyor. Başka bir harf veya &quot;Tümü&quot; türünü deneyebilirsiniz.
-              </p>
-              {directoryPos !== 'all' && (
-                <button
-                  type="button"
-                  onClick={() => setDirectoryPos('all')}
-                  style={{ backgroundColor: '#16a34a', color: '#ffffff' }}
-                  className="legacy-btn-green mt-4 px-4 py-2 bg-[#16a34a] text-[#ffffff] rounded-xl text-xs font-semibold hover:bg-[#15803d] transition-colors cursor-pointer"
-                >
-                  Tüm Türleri Göster
-                </button>
-              )}
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 gap-3.5">
-              {directoryWords.map((item) => {
-                const isExpanded = expandedDirCardId === item.id;
-                const isSpeakingWord = speakingId === `dir-word-${item.id}`;
-                const isSpeakingEx = speakingId === `dir-ex-${item.id}`;
-                const isOnlineEntry = Boolean(item.isOnlineDict || item.id.startsWith('online_'));
-                const hasCollocations = Boolean(
-                  !isOnlineEntry &&
-                  Array.isArray(item.collocations) &&
-                  item.collocations.length > 0 &&
-                  item.collocations.some((c) => typeof c === 'string' && c.trim().length > 0)
-                );
-                const hasTip = Boolean(
-                  item.academicNote &&
-                  item.academicNote.trim().length > 0 &&
-                  !item.isGeneralDict &&
-                  !isOnlineEntry
-                );
-
-                return (
-                  <article
-                    key={item.id}
-                    className="bg-[#ffffff] dark:bg-[#1e293b] rounded-3xl p-5 border border-[#e2e8f0] dark:border-[#334155] hover:border-[#10b981] dark:hover:border-[#34d399] shadow-xs hover:shadow-md transition-all"
-                  >
-                    {/* Header Row: Word, Audio, Phonetic, Badges, Status & Bookmark */}
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="space-y-1.5">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h4 className="text-xl sm:text-2xl font-bold font-['Outfit'] text-[#0f172a] dark:text-[#f8fafc] tracking-tight">
-                            {item.word}
-                          </h4>
-
-                          {/* ENGLISH Word Audio Speaker */}
-                          <button
-                            type="button"
-                            onClick={() => handleSpeakEnglish(item.word, `dir-word-${item.id}`)}
-                            className={`p-1.5 rounded-xl text-[#64748b] hover:text-[#4f46e5] hover:bg-[#eef2ff] dark:hover:bg-[#1e1b4b] transition-colors ${
-                              isSpeakingWord ? 'text-[#4f46e5] bg-[#eef2ff] dark:bg-[#1e1b4b] animate-pulse' : ''
-                            }`}
-                            title="İngilizce kelime telaffuzunu dinle"
-                            aria-label={`İngilizce telaffuz: ${item.word}`}
-                          >
-                            <Volume2
-                              width={20}
-                              height={20}
-                              fill="none"
-                              stroke={isSpeakingWord ? '#4f46e5' : '#64748b'}
-                              className="w-5 h-5"
-                            />
-                          </button>
-                        </div>
-
-                        {/* Badges & Status */}
-                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                          <span
-                            className={`text-[10px] font-bold uppercase px-2.5 py-0.5 rounded-lg tracking-wide ${getCefrBadgeClass(
-                              item.cefrLevel
-                            )}`}
-                          >
-                            {item.cefrLevel}
-                          </span>
-
-                          <span
-                            className={`text-[10px] px-2.5 py-0.5 rounded-lg ${getPosBadgeClass(
-                              item.partOfSpeech
-                            )}`}
-                          >
-                            {getPosTurkishLabel(item.partOfSpeech)}
-                          </span>
-
-                          {onUpdateStatus && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onUpdateStatus(
-                                  item.id,
-                                  item.status === 'ogrenildi' ? 'calisiliyor' : 'ogrenildi'
-                                )
-                              }
-                              className={`text-[10px] font-bold px-2 py-0.5 rounded-lg border flex items-center gap-1 transition-all ${
-                                item.status === 'ogrenildi'
-                                  ? 'bg-[#ecfdf5] dark:bg-[#022c22] text-[#15803d] dark:text-[#6ee7b7] border-[#a7f3d0] dark:border-[#065f46]'
-                                  : 'bg-[#fffbeb] dark:bg-[#451a03] text-[#b45309] dark:text-[#fcd34d] border-[#fde68a] dark:border-[#92400e]'
-                              }`}
-                              title="Durumu değiştir"
-                            >
-                              {item.status === 'ogrenildi' ? (
-                                <>
-                                  <CheckCircle2 width={14} height={14} fill="none" stroke="#16a34a" className="w-3.5 h-3.5" />
-                                  <span>Öğrenildi</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Clock width={14} height={14} fill="none" stroke="#d97706" className="w-3.5 h-3.5" />
-                                  <span>Çalışılıyor</span>
-                                </>
-                              )}
-                            </button>
-                          )}
-                        </div>
-
-                        {/* Verb Forms (V1 / V2 / V3) or Regular Verb Badge */}
-                        <VerbConjugationBadge
-                          word={item.word}
-                          type={item.type}
-                          partOfSpeech={item.partOfSpeech}
-                        />
-                      </div>
-
-                      {/* Heart (Defterim) Save Button */}
-                      <button
-                        type="button"
-                        onClick={() => onToggleFavorite(item.id, item)}
-                        className={`p-2 rounded-xl border transition-all active:scale-110 cursor-pointer shrink-0 ${
-                          item.isFavorite
-                            ? 'bg-[#fff1f2] dark:bg-[#4c0519] border-[#fecdd3] dark:border-[#9f1239] text-[#e11d48] dark:text-[#fb7185]'
-                            : 'border-transparent text-[#64748B] dark:text-[#94A3B8] hover:text-[#e11d48] dark:hover:text-[#fb7185] hover:bg-[#fff1f2] dark:hover:bg-[#4c0519]/40'
-                        }`}
-                        title={item.isFavorite ? 'Defterimden Çıkar' : 'Deftere Ekle'}
-                        aria-label={item.isFavorite ? 'Defterimden Çıkar' : 'Deftere Ekle'}
-                      >
-                        <Heart
-                          width={20}
-                          height={20}
-                          fill={item.isFavorite ? '#e11d48' : 'none'}
-                          stroke={item.isFavorite ? '#e11d48' : '#64748B'}
-                          className={`w-5 h-5 transition-colors ${item.isFavorite ? '' : 'dark:stroke-current'}`}
-                        />
-                      </button>
-                    </div>
-
-                    {/* Turkish Meaning - Tap to Expand */}
-                    <div
-                      onClick={() => setExpandedDirCardId(isExpanded ? null : item.id)}
-                      className="mt-3.5 pt-3 border-t border-[#f1f5f9] dark:border-[#334155] cursor-pointer flex items-center justify-between gap-2 hover:opacity-90"
-                    >
-                      <p className="text-base sm:text-lg font-bold text-[#0f172a] dark:text-[#f8fafc]">
-                        {item.trMeaning}
-                      </p>
-                      <button
-                        type="button"
-                        className="text-xs font-semibold text-[#475569] hover:text-[#16a34a] dark:text-[#94a3b8] dark:hover:text-[#34d399] flex items-center gap-1 shrink-0"
-                      >
-                        <span>{isExpanded ? 'Gizle' : 'Detaylar'}</span>
-                        {isExpanded ? (
-                          <ChevronUp width={16} height={16} fill="none" stroke="#64748b" className="w-4 h-4" />
-                        ) : (
-                          <ChevronDown width={16} height={16} fill="none" stroke="#64748b" className="w-4 h-4" />
-                        )}
-                      </button>
-                    </div>
-
-                    {/* Expandable Details Drawer */}
-                    {isExpanded && (
-                      <div className="mt-3.5 pt-3 border-t border-dashed border-[#e2e8f0] dark:border-[#334155] space-y-3 animate-in fade-in duration-150">
-                        {/* Example sentence with English Audio (only if a real example exists) */}
-                        {item.enExample && item.enExample.trim().length > 0 && (
-                          <div className="bg-[#f8fafc] dark:bg-[#0f172a] rounded-2xl p-4 border border-[#e2e8f0] dark:border-[#334155] space-y-1.5">
-                            <div className="flex items-start justify-between gap-2">
-                              <p className="text-sm font-semibold text-[#0f172a] dark:text-[#f8fafc] leading-relaxed">
-                                &quot;{item.enExample}&quot;
-                              </p>
-                              <button
-                                type="button"
-                                onClick={() => handleSpeakEnglish(item.enExample, `dir-ex-${item.id}`)}
-                                className={`p-1.5 shrink-0 rounded-xl text-[#475569] hover:text-[#16a34a] hover:bg-[#ecfdf5] dark:hover:bg-[#334155] transition-colors ${
-                                  isSpeakingEx ? 'text-[#16a34a] animate-pulse' : ''
-                                }`}
-                                title="İngilizce örnek cümleyi dinle"
-                              >
-                                <Volume2
-                                  width={16}
-                                  height={16}
-                                  fill="none"
-                                  stroke={isSpeakingEx ? '#16a34a' : '#64748b'}
-                                  className="w-4 h-4"
-                                />
-                              </button>
-                            </div>
-                            {item.trExample && item.trExample.trim().length > 0 && (
-                              <p className="text-xs sm:text-sm text-[#475569] dark:text-[#94a3b8] italic">
-                                &quot;{item.trExample}&quot;
-                              </p>
-                            )}
-                          </div>
-                        )}
-
-                        {/* Exam Tip */}
-                        {hasTip && (
-                          <div className="flex items-start gap-2.5 text-xs bg-[#fffbeb] dark:bg-[#451a03] p-3.5 rounded-2xl border border-[#fde68a] dark:border-[#92400e] text-[#451a03] dark:text-[#fef3c7]">
-                            <Sparkles width={16} height={16} fill="none" stroke="#d97706" className="w-4 h-4 shrink-0 mt-0.5" />
-                            <div>
-                              <strong className="font-bold block mb-0.5 text-[#451a03] dark:text-[#fde68a]">
-                                Hazırlık Sınavı İpucu:
-                              </strong>
-                              <span className="leading-relaxed">{item.academicNote}</span>
-                            </div>
-                          </div>
-                        )}
-
-                        {/* Collocations */}
-                        {hasCollocations && item.collocations && (
-                          <div className="text-xs">
-                            <span className="font-bold text-[#0f172a] dark:text-[#f8fafc] block mb-1.5">
-                              Sık Kullanılan Birlikte Kullanımlar (Collocations):
-                            </span>
-                            <div className="flex flex-wrap gap-1.5">
-                              {item.collocations.filter(Boolean).map((col, idx) => (
-                                <span
-                                  key={idx}
-                                  className="bg-[#ffffff] dark:bg-[#0f172a] px-2.5 py-1 rounded-xl border border-[#e2e8f0] dark:border-[#334155] text-[#0f172a] dark:text-[#f8fafc] font-mono text-[11px]"
-                                >
-                                  {col}
-                                </span>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-
-                        {onPracticeWord && (
-                          <div className="pt-1 flex justify-end">
-                            <button
-                              type="button"
-                              onClick={() => onPracticeWord(item)}
-                              className="text-xs font-bold text-[#4f46e5] dark:text-[#818cf8] hover:underline flex items-center gap-1.5"
-                            >
-                              <Mic width={14} height={14} fill="none" stroke="#4f46e5" className="w-3.5 h-3.5" />
-                              <span>Telaffuz Testi Yap</span>
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </article>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      ) : (
-        /* Standard Search & List View */
-        <>
-          {/* Search & Filter Header Box */}
-          <div
-            ref={searchBoxContainerRef}
-            className={`relative z-30 scroll-mt-20 bg-[#ffffff] dark:bg-[#1e293b] rounded-3xl border border-[#e2e8f0] dark:border-[#334155] shadow-sm transition-colors ${
-              hasSearchInput ? 'p-4 sm:p-6 space-y-4' : 'p-3.5 sm:p-5'
-            }`}
-          >
-        {/* Instant Search Bar with EN->TR / TR->EN Auto-Detection & Floating Live Results Overlay */}
+      {/* Search Bar & Filter Header Area (opens directly below main app header) */}
+      <div
+        ref={searchBoxContainerRef}
+        className="relative z-30 scroll-mt-20 space-y-3"
+      >
+        {/* Instant Pure-White Search Bar with EN->TR / TR->EN Auto-Detection & Floating Live Results Overlay */}
         <form
           ref={searchFormRef}
           onSubmit={(e) => {
@@ -1380,8 +896,8 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
           className="relative w-full"
         >
           <div className="relative flex items-center w-full">
-            <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-[#16a34a]">
-              <Search width={20} height={20} fill="none" stroke="#16a34a" className="w-5 h-5" />
+            <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-[#334155]">
+              <Search width={20} height={20} fill="none" stroke="#334155" className="w-5 h-5" />
             </div>
             <input
               ref={inputRef}
@@ -1445,7 +961,7 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
               spellCheck="false"
             />
 
-            {/* Right-side Controls: Clickable EN->TR / TR->EN Badge + Clear X Button + Search Button */}
+            {/* Right-side Controls: High-Contrast EN->TR / TR->EN Badge + Clear X Button + Search Button */}
             <div className="absolute right-2 inset-y-0 flex items-center gap-1">
               <button
                 type="button"
@@ -1455,12 +971,8 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
                 aria-label={`Arama yönü ${effectiveDirection === 'en-tr' ? 'İngilizce-Türkçe' : 'Türkçe-İngilizce'}, değiştirmek için dokunun`}
                 className={`px-2 py-1 rounded-lg border text-[11px] font-extrabold tracking-tight transition-all active:scale-95 cursor-pointer select-none whitespace-nowrap ${
                   effectiveDirection === 'tr-en'
-                    ? isDarkMode
-                      ? 'bg-[#1e1b4b] text-[#a5b4fc] border-[#4338ca] hover:bg-[#312e81]'
-                      : 'bg-[#eef2ff] text-[#4338ca] border-[#c7d2fe] hover:bg-[#e0e7ff]'
-                    : isDarkMode
-                    ? 'bg-[#064e3b] text-[#6ee7b7] border-[#047857] hover:bg-[#065f46]'
-                    : 'bg-[#ecfdf5] text-[#15803d] border-[#a7f3d0] hover:bg-[#dcfce7]'
+                    ? 'bg-[#e0e7ff] text-[#1e1b4b] border-[#a5b4fc] hover:bg-[#c7d2fe]'
+                    : 'bg-[#e0f2fe] text-[#0f172a] border-[#7dd3fc] hover:bg-[#bae6fd]'
                 }`}
               >
                 {effectiveDirection === 'en-tr' ? 'EN→TR' : 'TR→EN'}
@@ -1478,15 +990,11 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
                     setOnlineErrorReason(null);
                     inputRef.current?.focus();
                   }}
-                  className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
-                    isDarkMode
-                      ? 'text-[#94a3b8] hover:text-[#f8fafc] hover:bg-[#334155]'
-                      : 'text-[#475569] hover:text-[#0f172a] hover:bg-[#e2e8f0]'
-                  }`}
+                  className="w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0 text-[#334155] hover:text-[#0f172a] hover:bg-[#e2e8f0]"
                   aria-label="Aramayı temizle"
                   title="Temizle"
                 >
-                  <X width={16} height={16} fill="none" stroke="currentColor" className="w-4 h-4" />
+                  <X width={16} height={16} fill="none" stroke="#334155" className="w-4 h-4" />
                 </button>
               )}
 
@@ -1763,10 +1271,10 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
           </div>
         )}
 
-        {/* Filter Controls Row: CEFR Level & Part of Speech (shown only while searching) */}
+        {/* Filter Controls Card: CEFR Level, Part of Speech & Status (shown while searching; overlaid by floating results) */}
         {hasSearchInput && (
-        <>
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pt-1">
+        <div className="bg-[#ffffff] dark:bg-[#1e293b] rounded-3xl p-4 sm:p-5 border border-[#e2e8f0] dark:border-[#334155] space-y-3 transition-colors">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           {/* CEFR Level Segmented Control Tabs */}
           <div className="flex items-center gap-1.5 p-1 bg-[#f1f5f9] dark:bg-[#0f172a] rounded-2xl w-full sm:w-auto">
             {(['Tümü', 'A1-A2', 'B1-B2'] as CefrFilter[]).map((tab) => (
@@ -1901,7 +1409,7 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
             </div>
           )}
         </div>
-        </>
+        </div>
         )}
       </div>
 
@@ -1953,8 +1461,6 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
               </button>
             </div>
           )}
-        </>
-      )}
         </>
       )}
 
