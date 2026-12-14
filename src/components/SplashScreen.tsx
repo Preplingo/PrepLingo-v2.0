@@ -4,43 +4,82 @@ import { AppLogo } from './AppLogo';
 interface SplashScreenProps {
   onComplete: () => void;
   durationMs?: number;
+  holdAfterCompleteMs?: number;
+  isDataReady?: boolean;
   darkMode?: boolean;
 }
 
 export const SplashScreen: React.FC<SplashScreenProps> = ({
   onComplete,
-  durationMs = 2000,
+  durationMs = 1200,
+  holdAfterCompleteMs = 150,
+  isDataReady = true,
   darkMode = false,
 }) => {
   const [isExiting, setIsExiting] = useState(false);
   const [progress, setProgress] = useState(0);
   const hasFinishedRef = useRef(false);
-  const isExitingRef = useRef(false);
   const onCompleteRef = useRef(onComplete);
+  const isDataReadyRef = useRef(isDataReady);
 
   useEffect(() => {
     onCompleteRef.current = onComplete;
   }, [onComplete]);
 
   useEffect(() => {
-    const startTime = performance.now();
+    isDataReadyRef.current = isDataReady;
+  }, [isDataReady]);
+
+  useEffect(() => {
     let animId = 0;
+    let exitTimerId: number | null = null;
+    let completeTimerId: number | null = null;
+    let lastFrameTime: number | null = null;
+    let visualElapsedMs = 0;
+    const safeDuration = Math.max(300, durationMs);
+    const safeHoldMs = Math.max(0, holdAfterCompleteMs);
 
     const frame = (now: number) => {
       if (hasFinishedRef.current) return;
-      const elapsed = Math.max(0, now - startTime);
-      const rawPct = Math.min(100, (elapsed / durationMs) * 100);
-      setProgress(rawPct);
 
-      if (elapsed >= durationMs - 200 && !isExitingRef.current) {
-        isExitingRef.current = true;
-        setIsExiting(true);
+      if (lastFrameTime === null) {
+        lastFrameTime = now;
+        animId = requestAnimationFrame(frame);
+        return;
       }
 
-      if (elapsed >= durationMs) {
+      // Clamp per-frame delta so initial hydration/storage work never causes the bar to jump from ~2% straight to closed
+      const dt = Math.min(36, Math.max(0, now - lastFrameTime));
+      lastFrameTime = now;
+
+      const ready = isDataReadyRef.current;
+
+      if (ready) {
+        visualElapsedMs = Math.min(safeDuration, visualElapsedMs + dt);
+      } else {
+        const waitingCapMs = safeDuration * 0.92;
+        visualElapsedMs = Math.min(waitingCapMs, visualElapsedMs + dt * 0.85);
+      }
+
+      const ratio = Math.min(1, visualElapsedMs / safeDuration);
+      const smoothPct = Math.min(100, (1 - Math.pow(1 - ratio, 1.25)) * 100);
+      setProgress(smoothPct);
+
+      if (ready && visualElapsedMs >= safeDuration) {
         hasFinishedRef.current = true;
         setProgress(100);
-        onCompleteRef.current();
+
+        if (safeHoldMs > 60) {
+          exitTimerId = window.setTimeout(() => {
+            setIsExiting(true);
+          }, safeHoldMs - 60);
+        } else {
+          setIsExiting(true);
+        }
+
+        completeTimerId = window.setTimeout(() => {
+          onCompleteRef.current();
+        }, safeHoldMs);
         return;
       }
 
@@ -48,8 +87,12 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
     };
 
     animId = requestAnimationFrame(frame);
-    return () => cancelAnimationFrame(animId);
-  }, [durationMs]);
+    return () => {
+      cancelAnimationFrame(animId);
+      if (exitTimerId !== null) window.clearTimeout(exitTimerId);
+      if (completeTimerId !== null) window.clearTimeout(completeTimerId);
+    };
+  }, [durationMs, holdAfterCompleteMs]);
 
   const bgHex = darkMode ? '#0F172A' : '#E2F0D9';
   const surfaceHex = darkMode ? '#1E293B' : '#FFFFFF';
@@ -64,8 +107,8 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
       role="dialog"
       aria-label="PrepLingo Açılış Ekranı"
       style={{ backgroundColor: bgHex, color: textHex }}
-      className={`fixed inset-0 z-50 flex flex-col items-center justify-center select-none transition-transform duration-200 ease-out ${
-        isExiting ? 'scale-95 pointer-events-none' : 'scale-100'
+      className={`fixed inset-0 z-50 flex flex-col items-center justify-center select-none transition-all duration-150 ease-out ${
+        isExiting ? 'scale-95 opacity-0 pointer-events-none' : 'scale-100 opacity-100'
       }`}
     >
       {/* Main Branding Container */}
@@ -101,15 +144,20 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
           </p>
         </div>
 
-        {/* Smooth 0% to 100% Linear Loading Progress Bar (synced to 2000ms) */}
+        {/* Smooth 0% to 100% Continuous Loading Progress Bar (~1200ms + 150ms hold at 100%) */}
         <div className="mt-8 w-56 space-y-2">
           <div
             style={{ backgroundColor: trackHex, borderColor: borderHex }}
             className="w-full h-2.5 rounded-full overflow-hidden p-0.5 border"
           >
             <div
-              style={{ width: `${progress}%`, backgroundColor: accentHex }}
-              className="h-full rounded-full"
+              style={{
+                width: '100%',
+                transform: `scaleX(${Math.max(0, Math.min(1, progress / 100))})`,
+                transformOrigin: 'left center',
+                backgroundColor: accentHex,
+              }}
+              className="h-full rounded-full will-change-transform"
             />
           </div>
           <div
@@ -117,7 +165,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
             className="flex items-center justify-between text-[11px] font-mono px-0.5"
           >
             <span>Hazırlanıyor...</span>
-            <span style={{ color: accentHex }} className="font-bold">
+            <span style={{ color: accentHex }} className="font-bold tabular-nums">
               %{Math.round(progress)}
             </span>
           </div>

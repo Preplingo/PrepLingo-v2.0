@@ -942,8 +942,16 @@ export default function App() {
       }}
       className="min-h-screen overflow-x-hidden bg-[#E2F0D9] dark:bg-[#0F172A] text-[#0E2F0E] dark:text-[#F8FAFC] flex flex-col font-['Plus_Jakarta_Sans',sans-serif] transition-colors"
     >
-      {/* Animated Splash Screen on first load (2s) */}
-      {showSplash && <SplashScreen onComplete={handleSplashComplete} durationMs={2000} darkMode={darkMode} />}
+      {/* Animated Splash Screen on first load (~1.2s smooth 0-100% + 150ms hold) */}
+      {showSplash && (
+        <SplashScreen
+          onComplete={handleSplashComplete}
+          durationMs={1200}
+          holdAfterCompleteMs={150}
+          isDataReady={words.length > 0}
+          darkMode={darkMode}
+        />
+      )}
 
       {/* Top Header */}
       <Header
