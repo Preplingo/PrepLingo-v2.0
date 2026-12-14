@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { App as CapacitorApp } from '@capacitor/app';
 import { WordEntry, ActiveTab, WordStatus } from './types';
@@ -45,9 +45,13 @@ const NAV_TAB_ORDER: ActiveTab[] = [
   'exercises',
 ];
 
-const SWIPE_MIN_DISTANCE_PX = 65;
-const SWIPE_HORIZONTAL_RATIO = 1.5;
-const SWIPE_EDGE_GUARD_PX = 25;
+const SWIPE_LOCK_MIN_PX = 12;
+const SWIPE_LOCK_HORIZONTAL_RATIO = 1.3;
+const SWIPE_SWITCH_THRESHOLD_PX = 55;
+const SWIPE_FOLLOW_FACTOR = 0.35;
+const SWIPE_RUBBER_FACTOR = 0.25;
+const SWIPE_RUBBER_MAX_PX = 36;
+const SWIPE_SETTLE_TRANSITION = 'transform 0.28s cubic-bezier(0.22, 1, 0.36, 1)';
 
 export interface NewRecordFlags {
   classic: boolean;
@@ -237,9 +241,24 @@ export default function App() {
   const canExitRef = useRef<boolean>(false);
   const exitTimerRef = useRef<number | null>(null);
 
-  const [tabTransitionDir, setTabTransitionDir] = useState<'next' | 'prev' | null>(null);
+  const mainContainerRef = useRef<HTMLElement>(null);
+  const contentTrackRef = useRef<HTMLDivElement>(null);
   const isMatchGameActiveRef = useRef<boolean>(false);
-  const touchSwipeStartRef = useRef<{ x: number; y: number } | null>(null);
+  const pendingEntryOffsetRef = useRef<number>(0);
+  const settleTimerRef = useRef<number | null>(null);
+  const swipeGestureRef = useRef<{
+    active: boolean;
+    startX: number;
+    startY: number;
+    lastDeltaX: number;
+    lockedAxis: 'none' | 'horizontal' | 'vertical';
+  }>({
+    active: false,
+    startX: 0,
+    startY: 0,
+    lastDeltaX: 0,
+    lockedAxis: 'none',
+  });
 
   const handleMatchGameActiveChange = useCallback((isActive: boolean) => {
     isMatchGameActiveRef.current = isActive;
@@ -251,6 +270,72 @@ export default function App() {
       isMatchGameActiveRef.current = false;
     }
   }, [activeTab]);
+
+  const clearSettleTimer = useCallback(() => {
+    if (settleTimerRef.current !== null) {
+      window.clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = null;
+    }
+  }, []);
+
+  const resetContentTrackStyles = useCallback(() => {
+    clearSettleTimer();
+    const track = contentTrackRef.current;
+    if (!track) return;
+    track.style.transition = '';
+    track.style.transform = '';
+    track.style.willChange = '';
+  }, [clearSettleTimer]);
+
+  const springContentTrackToCenter = useCallback(() => {
+    clearSettleTimer();
+    const track = contentTrackRef.current;
+    if (!track) return;
+    track.style.transition = SWIPE_SETTLE_TRANSITION;
+    track.style.transform = 'translateX(0px)';
+    settleTimerRef.current = window.setTimeout(() => {
+      settleTimerRef.current = null;
+      const currentTrack = contentTrackRef.current;
+      if (currentTrack && !swipeGestureRef.current.active) {
+        currentTrack.style.transition = '';
+        currentTrack.style.transform = '';
+        currentTrack.style.willChange = '';
+      }
+    }, 300);
+  }, [clearSettleTimer]);
+
+  // Smoothly settle newly swiped-in tab from directional entry offset to 0px
+  useLayoutEffect(() => {
+    const entryOffset = pendingEntryOffsetRef.current;
+    pendingEntryOffsetRef.current = 0;
+
+    if (entryOffset === 0) {
+      resetContentTrackStyles();
+      return;
+    }
+
+    const track = contentTrackRef.current;
+    if (!track) return;
+
+    clearSettleTimer();
+    track.style.willChange = 'transform';
+    track.style.transition = 'none';
+    track.style.transform = `translateX(${entryOffset}px)`;
+    // Force layout reflow so the 0.28s settle transition animates cleanly to 0px
+    void track.offsetWidth;
+    track.style.transition = SWIPE_SETTLE_TRANSITION;
+    track.style.transform = 'translateX(0px)';
+
+    settleTimerRef.current = window.setTimeout(() => {
+      settleTimerRef.current = null;
+      const currentTrack = contentTrackRef.current;
+      if (currentTrack && !swipeGestureRef.current.active) {
+        currentTrack.style.transition = '';
+        currentTrack.style.transform = '';
+        currentTrack.style.willChange = '';
+      }
+    }, 300);
+  }, [activeTab, clearSettleTimer, resetContentTrackStyles]);
 
   const hasBlockingOverlayOpen = useCallback((): boolean => {
     if (
@@ -272,7 +357,12 @@ export default function App() {
   const shouldIgnoreSwipeTarget = useCallback((target: EventTarget | null): boolean => {
     if (!(target instanceof Element)) return false;
 
-    // Ignore touches starting on search boxes, text inputs, forms, or explicitly guarded zones
+    const tag = target.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+      return true;
+    }
+
+    // Ignore touches starting on text inputs, forms (search box), or explicitly guarded zones
     if (
       target.closest(
         'input, textarea, select, [contenteditable="true"], [contenteditable=""], [role="textbox"], [role="searchbox"], form, [data-swipe-ignore="true"]'
@@ -298,87 +388,163 @@ export default function App() {
     return false;
   }, []);
 
-  const handleMainTouchStart = useCallback(
-    (e: React.TouchEvent<HTMLElement>) => {
+  // Native non-passive touch listeners on <main> so horizontal drag can safely prevent browser back-swipe
+  // and track live finger offset with boundary rubber-band resistance at 60fps
+  useEffect(() => {
+    const mainEl = mainContainerRef.current;
+    if (!mainEl) return;
+
+    const onTouchStart = (e: TouchEvent) => {
       if (e.touches.length !== 1) {
-        touchSwipeStartRef.current = null;
+        if (swipeGestureRef.current.active && swipeGestureRef.current.lockedAxis === 'horizontal') {
+          springContentTrackToCenter();
+        }
+        swipeGestureRef.current.active = false;
         return;
       }
 
       if (
         hasBlockingOverlayOpen() ||
-        (activeTabRef.current === 'games' && isMatchGameActiveRef.current)
+        (activeTabRef.current === 'games' && isMatchGameActiveRef.current) ||
+        shouldIgnoreSwipeTarget(e.target)
       ) {
-        touchSwipeStartRef.current = null;
+        swipeGestureRef.current.active = false;
         return;
       }
 
       const touch = e.touches[0];
-      const startX = touch.clientX;
-      const startY = touch.clientY;
-      const viewportWidth = typeof window !== 'undefined' ? window.innerWidth : 0;
+      clearSettleTimer();
+      swipeGestureRef.current = {
+        active: true,
+        startX: touch.clientX,
+        startY: touch.clientY,
+        lastDeltaX: 0,
+        lockedAxis: 'none',
+      };
+    };
 
-      // Edge-guard: ignore touches within 25px of left/right edges so OS back gesture never conflicts
-      if (
-        startX < SWIPE_EDGE_GUARD_PX ||
-        (viewportWidth > 0 && startX > viewportWidth - SWIPE_EDGE_GUARD_PX)
-      ) {
-        touchSwipeStartRef.current = null;
-        return;
-      }
-
-      if (shouldIgnoreSwipeTarget(e.target)) {
-        touchSwipeStartRef.current = null;
-        return;
-      }
-
-      touchSwipeStartRef.current = { x: startX, y: startY };
-    },
-    [hasBlockingOverlayOpen, shouldIgnoreSwipeTarget]
-  );
-
-  const handleMainTouchCancel = useCallback(() => {
-    touchSwipeStartRef.current = null;
-  }, []);
-
-  const handleMainTouchEnd = useCallback(
-    (e: React.TouchEvent<HTMLElement>) => {
-      const start = touchSwipeStartRef.current;
-      touchSwipeStartRef.current = null;
-      if (!start || e.changedTouches.length === 0) return;
+    const onTouchMove = (e: TouchEvent) => {
+      const gesture = swipeGestureRef.current;
+      if (!gesture.active) return;
 
       if (
+        e.touches.length !== 1 ||
         hasBlockingOverlayOpen() ||
         (activeTabRef.current === 'games' && isMatchGameActiveRef.current)
       ) {
+        gesture.active = false;
+        if (gesture.lockedAxis === 'horizontal') {
+          springContentTrackToCenter();
+        }
         return;
       }
 
-      const endTouch = e.changedTouches[0];
-      const deltaX = endTouch.clientX - start.x;
-      const deltaY = endTouch.clientY - start.y;
+      const touch = e.touches[0];
+      const deltaX = touch.clientX - gesture.startX;
+      const deltaY = touch.clientY - gesture.startY;
       const absX = Math.abs(deltaX);
       const absY = Math.abs(deltaY);
 
-      // Threshold guards: at least 65px horizontal travel and at least 1.5x vertical movement
-      if (absX < SWIPE_MIN_DISTANCE_PX) return;
-      if (absX < absY * SWIPE_HORIZONTAL_RATIO) return;
+      if (gesture.lockedAxis === 'none') {
+        if (absX > absY * SWIPE_LOCK_HORIZONTAL_RATIO && absX > SWIPE_LOCK_MIN_PX) {
+          gesture.lockedAxis = 'horizontal';
+        } else if (absY > absX * 1.2 && absY > 10) {
+          gesture.lockedAxis = 'vertical';
+          return;
+        } else {
+          return;
+        }
+      }
+
+      if (gesture.lockedAxis !== 'horizontal') return;
+
+      // Horizontal gesture confirmed: prevent browser horizontal back/forward navigation
+      if (e.cancelable) {
+        e.preventDefault();
+      }
+
+      gesture.lastDeltaX = deltaX;
 
       const currentIdx = NAV_TAB_ORDER.indexOf(activeTabRef.current);
       if (currentIdx === -1) return;
 
-      // Swipe left (deltaX < 0) -> next tab; Swipe right (deltaX > 0) -> previous tab
-      const nextIdx = deltaX < 0 ? currentIdx + 1 : currentIdx - 1;
-      if (nextIdx < 0 || nextIdx >= NAV_TAB_ORDER.length) return;
+      const isAtLeftBoundary = currentIdx === 0 && deltaX > 0;
+      const isAtRightBoundary = currentIdx === NAV_TAB_ORDER.length - 1 && deltaX < 0;
 
-      setTabTransitionDir(deltaX < 0 ? 'next' : 'prev');
-      setActiveTab(NAV_TAB_ORDER[nextIdx]);
-      if (typeof window !== 'undefined') {
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+      const offsetX =
+        isAtLeftBoundary || isAtRightBoundary
+          ? Math.sign(deltaX) * Math.min(SWIPE_RUBBER_MAX_PX, absX * SWIPE_RUBBER_FACTOR)
+          : deltaX * SWIPE_FOLLOW_FACTOR;
+
+      const track = contentTrackRef.current;
+      if (track) {
+        track.style.willChange = 'transform';
+        track.style.transition = 'none';
+        track.style.transform = `translateX(${offsetX.toFixed(1)}px)`;
       }
-    },
-    [hasBlockingOverlayOpen]
-  );
+    };
+
+    const finishSwipe = (e: TouchEvent, isCancelled: boolean) => {
+      const gesture = swipeGestureRef.current;
+      if (!gesture.active) return;
+      const wasHorizontal = gesture.lockedAxis === 'horizontal';
+      const startX = gesture.startX;
+      const fallbackDeltaX = gesture.lastDeltaX;
+      gesture.active = false;
+      gesture.lockedAxis = 'none';
+
+      if (!wasHorizontal) return;
+
+      if (
+        isCancelled ||
+        hasBlockingOverlayOpen() ||
+        (activeTabRef.current === 'games' && isMatchGameActiveRef.current)
+      ) {
+        springContentTrackToCenter();
+        return;
+      }
+
+      const endTouch = e.changedTouches[0];
+      const deltaX = endTouch ? endTouch.clientX - startX : fallbackDeltaX;
+      const currentIdx = NAV_TAB_ORDER.indexOf(activeTabRef.current);
+      if (currentIdx === -1) {
+        springContentTrackToCenter();
+        return;
+      }
+
+      const nextIdx = deltaX < 0 ? currentIdx + 1 : currentIdx - 1;
+      const hasAdjacentTab = nextIdx >= 0 && nextIdx < NAV_TAB_ORDER.length;
+
+      // Switch tab only when an adjacent tab exists and horizontal distance >= 55px
+      if (hasAdjacentTab && Math.abs(deltaX) >= SWIPE_SWITCH_THRESHOLD_PX) {
+        pendingEntryOffsetRef.current = deltaX < 0 ? 44 : -44;
+        setActiveTab(NAV_TAB_ORDER[nextIdx]);
+        if (typeof window !== 'undefined') {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+        return;
+      }
+
+      // Boundary rubber-band or short drag (< 55px): spring back smoothly to 0px
+      springContentTrackToCenter();
+    };
+
+    const onTouchEnd = (e: TouchEvent) => finishSwipe(e, false);
+    const onTouchCancel = (e: TouchEvent) => finishSwipe(e, true);
+
+    mainEl.addEventListener('touchstart', onTouchStart, { passive: true });
+    mainEl.addEventListener('touchmove', onTouchMove, { passive: false });
+    mainEl.addEventListener('touchend', onTouchEnd, { passive: true });
+    mainEl.addEventListener('touchcancel', onTouchCancel, { passive: true });
+
+    return () => {
+      mainEl.removeEventListener('touchstart', onTouchStart);
+      mainEl.removeEventListener('touchmove', onTouchMove);
+      mainEl.removeEventListener('touchend', onTouchEnd);
+      mainEl.removeEventListener('touchcancel', onTouchCancel);
+      clearSettleTimer();
+    };
+  }, [clearSettleTimer, hasBlockingOverlayOpen, shouldIgnoreSwipeTarget, springContentTrackToCenter]);
 
   useEffect(() => {
     isAddWordOpenRef.current = isAddWordOpen;
@@ -939,8 +1105,9 @@ export default function App() {
       style={{
         backgroundColor: darkMode ? '#0F172A' : '#E2F0D9',
         color: darkMode ? '#F8FAFC' : '#0E2F0E',
+        overscrollBehaviorX: 'none',
       }}
-      className="min-h-screen overflow-x-hidden bg-[#E2F0D9] dark:bg-[#0F172A] text-[#0E2F0E] dark:text-[#F8FAFC] flex flex-col font-['Plus_Jakarta_Sans',sans-serif] transition-colors"
+      className="min-h-screen overflow-x-hidden overscroll-x-none bg-[#E2F0D9] dark:bg-[#0F172A] text-[#0E2F0E] dark:text-[#F8FAFC] flex flex-col font-['Plus_Jakarta_Sans',sans-serif] transition-colors"
     >
       {/* Animated Splash Screen on first load (~1.2s smooth 0-100% + 150ms hold) */}
       {showSplash && (
@@ -953,7 +1120,7 @@ export default function App() {
         />
       )}
 
-      {/* Top Header */}
+      {/* Top Header (always fixed; never translates horizontally) */}
       <Header
         onOpenAddWord={() => setIsAddWordOpen(true)}
         onOpenAbout={() => setIsAboutOpen(true)}
@@ -961,6 +1128,7 @@ export default function App() {
         onToggleDarkMode={toggleDarkMode}
         isHome={activeTab === 'dictionary'}
         onNavigateHome={() => {
+          pendingEntryOffsetRef.current = 0;
           setActiveTab('dictionary');
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
@@ -968,24 +1136,13 @@ export default function App() {
 
       <OfflineIndicator />
 
-      {/* Main Content Area (supports guarded horizontal touch-swipe tab navigation) */}
+      {/* Main Content Area (touch-action: pan-y; only inner content track moves on horizontal swipe) */}
       <main
-        onTouchStart={handleMainTouchStart}
-        onTouchEnd={handleMainTouchEnd}
-        onTouchCancel={handleMainTouchCancel}
-        className="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-6 pt-6"
+        ref={mainContainerRef}
+        style={{ touchAction: 'pan-y', overscrollBehaviorX: 'none' }}
+        className="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-6 pt-6 touch-pan-y overscroll-x-none"
       >
-        <div
-          key={activeTab}
-          onAnimationEnd={() => setTabTransitionDir(null)}
-          className={
-            tabTransitionDir === 'next'
-              ? 'preplingo-tab-slide-next'
-              : tabTransitionDir === 'prev'
-                ? 'preplingo-tab-slide-prev'
-                : undefined
-          }
-        >
+        <div ref={contentTrackRef}>
         {activeTab === 'dictionary' && (
           <DictionaryView
             words={words}
@@ -1040,7 +1197,7 @@ export default function App() {
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
             onNavigateToFlashcards={() => {
-              setTabTransitionDir(null);
+              pendingEntryOffsetRef.current = 0;
               setActiveTab('flashcards');
             }}
             onAddWordsToFavorites={handleAddWordsToFavorites}
@@ -1060,7 +1217,7 @@ export default function App() {
             onToggleFavorite={handleToggleFavorite}
             onAddWordsToFavorites={handleAddWordsToFavorites}
             onNavigateToDictionary={() => {
-              setTabTransitionDir(null);
+              pendingEntryOffsetRef.current = 0;
               setActiveTab('dictionary');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
@@ -1143,11 +1300,11 @@ export default function App() {
         </div>
       )}
 
-      {/* Material 3 Bottom Navigation Bar */}
+      {/* Material 3 Bottom Navigation Bar (always fixed; never translates horizontally) */}
       <BottomNav
         activeTab={activeTab}
         onTabChange={(tab) => {
-          setTabTransitionDir(null);
+          pendingEntryOffsetRef.current = 0;
           setActiveTab(tab);
         }}
         favoritesCount={favoritesCount}

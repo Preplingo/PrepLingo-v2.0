@@ -233,6 +233,7 @@ body {
   background-color: var(--pl-bg);
   color: #0e2f0e;
   color: var(--pl-text);
+  overscroll-behavior-x: none;
 }
 
 .dark,
@@ -524,37 +525,6 @@ html:not(.dark) .border-\[\#16a34a\] {
 
 .coffee-steam-3 {
   animation: coffeeSteamRise 2s ease-in-out 1.1s infinite;
-}
-
-/* Smooth directional slide animations for touch-swipe tab transitions */
-@keyframes preplingoTabSlideFromRight {
-  from {
-    opacity: 0.72;
-    transform: translateX(24px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
-}
-
-@keyframes preplingoTabSlideFromLeft {
-  from {
-    opacity: 0.72;
-    transform: translateX(-24px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
-}
-
-.preplingo-tab-slide-next {
-  animation: preplingoTabSlideFromRight 0.22s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.preplingo-tab-slide-prev {
-  animation: preplingoTabSlideFromLeft 0.22s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* Hide auto-injected Netlify free-plan badge and wrappers */
