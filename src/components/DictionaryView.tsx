@@ -148,6 +148,11 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
   const [visibleBatchCount, setVisibleBatchCount] = useState(30);
   const [activeRowIndex, setActiveRowIndex] = useState<number>(-1);
   const [isFloatingOpen, setIsFloatingOpen] = useState<boolean>(false);
+  const [selectedDropdownItem, setSelectedDropdownItem] = useState<{
+    word: WordEntry;
+    groupLabel?: string;
+    siblingWords?: WordEntry[];
+  } | null>(null);
   const [speakingKey, setSpeakingKey] = useState<string | null>(null);
 
   const handleSpeakCardText = (text: string, key: string) => {
@@ -247,10 +252,11 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
     ensureOfflineDictionaryLoaded();
   };
 
-  // Reset pagination batch count when search, direction, or filters change
+  // Reset pagination batch count and single dropdown selection when search, direction, or filters change
   useEffect(() => {
     setVisibleBatchCount(30);
     setActiveRowIndex(-1);
+    setSelectedDropdownItem(null);
   }, [searchQuery, effectiveDirection, cefrFilter, posFilter, statusFilter]);
 
   // Helper to apply CEFR / POS / Status filters on Prep Cards
@@ -569,7 +575,7 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
   const isFromOnlineDict =
     !isTier1Hit && effectiveDirection === 'en-tr' && onlineResults.length > 0 && !hasExactLocalMatch;
 
-  // Open focused Word Detail Modal (closes floating dropdown and focuses the selected single word)
+  // Open focused Word Detail Modal (used when clicking a row in the main results list)
   const openWordDetail = (
     word: WordEntry,
     groupLabel?: string,
@@ -585,10 +591,28 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
     });
   };
 
-  // Layer 1 Back Button handler: close detail modal, floating live list, or active search query before exiting
+  // Select a single word from the floating suggestion dropdown: close dropdown and show ONLY that single word in the main area
+  const selectWordFromDropdown = (
+    word: WordEntry,
+    groupLabel?: string,
+    siblingWords?: WordEntry[]
+  ) => {
+    setIsFloatingOpen(false);
+    setActiveRowIndex(-1);
+    inputRef.current?.blur();
+    shouldClearOnNextTapRef.current = true;
+    setSelectedDropdownItem({
+      word,
+      groupLabel,
+      siblingWords,
+    });
+  };
+
+  // Layer 1 Back Button handler: close detail modal, floating live list, single selection, or active search query before exiting
   const backStateRef = useRef({
     hasDetailModal: false,
     isFloatingVisible: false,
+    hasSelectedDropdownItem: false,
     hasSearchQuery: false,
   });
 
@@ -596,15 +620,17 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
     const hasDetailModal = detailModalState !== null;
     const hasSearchQuery = searchQuery.trim().length > 0;
     const isFloatingVisible = isFloatingOpen && hasSearchQuery;
+    const hasSelectedDropdownItem = selectedDropdownItem !== null;
     backStateRef.current = {
       hasDetailModal,
       isFloatingVisible,
+      hasSelectedDropdownItem,
       hasSearchQuery,
     };
-    if (hasDetailModal || isFloatingVisible || hasSearchQuery) {
+    if (hasDetailModal || isFloatingVisible || hasSelectedDropdownItem || hasSearchQuery) {
       notifyOverlayOpened();
     }
-  }, [detailModalState, isFloatingOpen, searchQuery]);
+  }, [detailModalState, isFloatingOpen, selectedDropdownItem, searchQuery]);
 
   useEffect(() => {
     return registerBackHandler(() => {
@@ -619,10 +645,15 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
         inputRef.current?.blur();
         return true;
       }
+      if (state.hasSelectedDropdownItem) {
+        setSelectedDropdownItem(null);
+        return true;
+      }
       if (state.hasSearchQuery) {
         setSearchQuery('');
         setManualDirection(null);
         setIsFloatingOpen(false);
+        setSelectedDropdownItem(null);
         setOnlineResults([]);
         setOnlineErrorReason(null);
         shouldClearOnNextTapRef.current = false;
@@ -636,6 +667,7 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
   // Explicit Search Submit handler (Arrow button click or mobile/desktop Enter key)
   const handleExplicitSearch = () => {
     setIsFloatingOpen(false);
+    setSelectedDropdownItem(null);
     setActiveRowIndex(-1);
     if (searchQuery.trim().length > 0) {
       shouldClearOnNextTapRef.current = true;
@@ -679,19 +711,31 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
         if (isTier1Hit) {
           const card = prepMatches[activeRowIndex];
           if (card) {
-            openWordDetail(card);
+            if (isFloatingOpen) {
+              selectWordFromDropdown(card);
+            } else {
+              openWordDetail(card);
+            }
             return;
           }
         } else if (effectiveDirection === 'tr-en') {
           const row = offlineTurkishRows[activeRowIndex];
           if (row && row.words[0]) {
-            openWordDetail(row.words[0], row.displayTr, row.words);
+            if (isFloatingOpen) {
+              selectWordFromDropdown(row.words[0], row.displayTr, row.words);
+            } else {
+              openWordDetail(row.words[0], row.displayTr, row.words);
+            }
             return;
           }
         } else {
           const row = tier2EnglishFinalRows[activeRowIndex];
           if (row) {
-            openWordDetail(row);
+            if (isFloatingOpen) {
+              selectWordFromDropdown(row);
+            } else {
+              openWordDetail(row);
+            }
             return;
           }
         }
@@ -712,6 +756,10 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
   };
 
   const hasSearchInput = searchQuery.trim().length > 0;
+  const isDropdownVisible =
+    isFloatingOpen &&
+    hasSearchInput &&
+    (totalResultCount > 0 || didYouMeanSuggestions.length > 0);
 
   const handleAddDailyWordToFavorites = (entry: WordEntry) => {
     if (onAddWordsToFavorites) {
@@ -724,6 +772,12 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
   const activeDetailWord = detailModalState ? hydrateEntry(detailModalState.word) : null;
   const activeDetailSiblings = detailModalState?.siblingWords
     ? detailModalState.siblingWords.map((w) => hydrateEntry(w))
+    : undefined;
+  const focusedDropdownWord = selectedDropdownItem
+    ? hydrateEntry(selectedDropdownItem.word)
+    : null;
+  const focusedDropdownSiblings = selectedDropdownItem?.siblingWords
+    ? selectedDropdownItem.siblingWords.map((w) => hydrateEntry(w))
     : undefined;
 
   // Tier 1 (Hazırlık Kartları) Floating Suggestion List Renderer — strictly Prep Cards only, NO Tier 2 table
@@ -768,11 +822,11 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
             key={`fl-prep-${item.id}`}
             role="button"
             tabIndex={0}
-            onClick={() => openWordDetail(item)}
+            onClick={() => selectWordFromDropdown(item)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
-                openWordDetail(item);
+                selectWordFromDropdown(item);
               }
             }}
             className={`px-3.5 sm:px-4 py-2.5 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
@@ -863,10 +917,10 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
     </div>
   );
 
-  // Tier 1 (Hazırlık Kartları) Full Card List Renderer for the main screen
-  const renderPrepCardsList = (maxCards: number) => (
+  // Tier 1 (Hazırlık Kartları) Full Card List Renderer for the main screen (supports single focused card or full list)
+  const renderPrepCardsList = (maxCards: number, customList?: WordEntry[]) => (
     <div className="space-y-3.5">
-      {prepMatches.slice(0, maxCards).map((item) => {
+      {(customList || prepMatches).slice(0, maxCards).map((item) => {
         const isSpeakingWord = speakingKey === `prep-word-${item.id}`;
         const isSpeakingEx = speakingKey === `prep-ex-${item.id}`;
         const hasValidPhonetic = Boolean(
@@ -1212,14 +1266,22 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
                 tabIndex={0}
                 onClick={() => {
                   if (primaryWord) {
-                    openWordDetail(primaryWord, group.displayTr, group.words);
+                    if (isFloating) {
+                      selectWordFromDropdown(primaryWord, group.displayTr, group.words);
+                    } else {
+                      openWordDetail(primaryWord, group.displayTr, group.words);
+                    }
                   }
                 }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
                     if (primaryWord) {
-                      openWordDetail(primaryWord, group.displayTr, group.words);
+                      if (isFloating) {
+                        selectWordFromDropdown(primaryWord, group.displayTr, group.words);
+                      } else {
+                        openWordDetail(primaryWord, group.displayTr, group.words);
+                      }
                     }
                   }
                 }}
@@ -1336,7 +1398,11 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                openWordDetail(entry, group.displayTr, group.words);
+                                if (isFloating) {
+                                  selectWordFromDropdown(entry, group.displayTr, group.words);
+                                } else {
+                                  openWordDetail(entry, group.displayTr, group.words);
+                                }
                               }}
                               title={`${entry.word} detayını aç`}
                               className="font-['Outfit'] font-semibold text-left cursor-pointer hover:underline min-w-0 break-words"
@@ -1419,11 +1485,21 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
                 id={isFloating ? undefined : `word-card-${item.id}`}
                 role="button"
                 tabIndex={0}
-                onClick={() => openWordDetail(item)}
+                onClick={() => {
+                  if (isFloating) {
+                    selectWordFromDropdown(item);
+                  } else {
+                    openWordDetail(item);
+                  }
+                }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
-                    openWordDetail(item);
+                    if (isFloating) {
+                      selectWordFromDropdown(item);
+                    } else {
+                      openWordDetail(item);
+                    }
                   }
                 }}
                 className={`grid grid-cols-[minmax(0,41%)_minmax(0,59%)] sm:grid-cols-[minmax(0,42%)_minmax(0,58%)] border-b last:border-b-0 transition-colors cursor-pointer ${
@@ -1722,6 +1798,7 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
                       type="button"
                       onClick={() => {
                         setIsFloatingOpen(false);
+                        setSelectedDropdownItem(null);
                         inputRef.current?.blur();
                       }}
                       className={`text-[11px] font-bold px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
@@ -1801,8 +1878,8 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
         </form>
       </div>
 
-      {/* Scrollable Search Feedback & Filter Controls Area (glides cleanly under sticky search bar) */}
-      {hasSearchInput && (
+      {/* Scrollable Search Feedback & Filter Controls Area (strictly hidden while floating dropdown is open or single word is focused) */}
+      {hasSearchInput && !isDropdownVisible && !focusedDropdownWord && (
       <div className="space-y-3">
         {/* Immediate Feedback Card right below the Search Bar when 0 matches exist (>= 2 chars) */}
         {!hasExactLocalMatch &&
@@ -2079,12 +2156,193 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
       </div>
       )}
 
-      {/* Empty Search Home State: 3 Equal-Height Daily Discovery Cards | Active Search: 50/50 Split Dictionary Table */}
+      {/* Empty Search Home State | Single List Rule: hide main list whenever floating dropdown is open */}
       {!hasSearchInput ? (
         <DailyDiscoveryCards
           words={words}
           onAddWordToFavorites={handleAddDailyWordToFavorites}
         />
+      ) : isDropdownVisible ? null : focusedDropdownWord ? (
+        <div className="space-y-3">
+          {!focusedDropdownWord.isOfflineDict &&
+          !focusedDropdownWord.id.startsWith('offline_') &&
+          !focusedDropdownWord.isOnlineDict ? (
+            renderPrepCardsList(1, [focusedDropdownWord])
+          ) : (
+            <article
+              className={`rounded-3xl p-4 sm:p-5 border shadow-xs transition-colors ${
+                isDarkMode
+                  ? 'bg-[#1e293b] border-[#334155]'
+                  : 'bg-[#ffffff] border-[#cbd5e1]'
+              }`}
+            >
+              {focusedDropdownSiblings && focusedDropdownSiblings.length > 1 && (
+                <div
+                  className={`mb-3.5 rounded-2xl p-3 border space-y-2 ${
+                    isDarkMode
+                      ? 'bg-[#0f172a] border-[#334155]'
+                      : 'bg-[#f8fafc] border-[#e2e8f0]'
+                  }`}
+                >
+                  <span
+                    className={`block text-[11px] font-bold ${
+                      isDarkMode ? 'text-[#94a3b8]' : 'text-[#475569]'
+                    }`}
+                  >
+                    {selectedDropdownItem?.groupLabel
+                      ? `"${selectedDropdownItem.groupLabel}" için diğer karşılıklar:`
+                      : 'Diğer İngilizce karşılıklar:'}
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {focusedDropdownSiblings.map((sib) => {
+                      const isActive =
+                        sib.id === focusedDropdownWord.id ||
+                        sib.word.trim().toLocaleLowerCase('en-US') ===
+                          focusedDropdownWord.word.trim().toLocaleLowerCase('en-US');
+                      return (
+                        <button
+                          key={sib.id}
+                          type="button"
+                          onClick={() =>
+                            setSelectedDropdownItem((prev) =>
+                              prev ? { ...prev, word: sib } : { word: sib }
+                            )
+                          }
+                          className={`px-2.5 py-1 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                            isActive
+                              ? isDarkMode
+                                ? 'bg-[#047857] text-[#ffffff] border-[#34d399]'
+                                : 'bg-[#16a34a] text-[#ffffff] border-[#16a34a]'
+                              : isDarkMode
+                              ? 'bg-[#1e293b] text-[#e2e8f0] border-[#334155] hover:border-[#34d399]'
+                              : 'bg-[#ffffff] text-[#0f172a] border-[#cbd5e1] hover:border-[#16a34a]'
+                          }`}
+                        >
+                          {sib.word}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex items-start justify-between gap-3">
+                <div className="space-y-1.5 min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3
+                      className={`text-xl sm:text-2xl font-extrabold font-['Outfit'] tracking-tight break-words ${
+                        isDarkMode ? 'text-[#f8fafc]' : 'text-[#0f172a]'
+                      }`}
+                    >
+                      {focusedDropdownWord.word}
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleSpeakCardText(
+                          focusedDropdownWord.word,
+                          `focused-word-${focusedDropdownWord.id}`
+                        );
+                      }}
+                      aria-label={`İngilizce telaffuz: ${focusedDropdownWord.word}`}
+                      title="İngilizce telaffuzu dinle"
+                      className={`w-8 h-8 rounded-xl border flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
+                        speakingKey === `focused-word-${focusedDropdownWord.id}`
+                          ? isDarkMode
+                            ? 'bg-[#064e3b] text-[#6ee7b7] border-[#34d399] animate-pulse'
+                            : 'bg-[#dcfce7] text-[#15803d] border-[#86efac] animate-pulse'
+                          : isDarkMode
+                          ? 'bg-[#0f172a] text-[#cbd5e1] border-[#334155] hover:text-[#ffffff] hover:border-[#34d399]'
+                          : 'bg-[#f8fafc] text-[#475569] border-[#cbd5e1] hover:text-[#15803d] hover:border-[#86efac]'
+                      }`}
+                    >
+                      <Volume2 width={16} height={16} fill="none" stroke="currentColor" className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span
+                      className={`text-[11px] font-bold px-2.5 py-0.5 rounded-lg border inline-flex items-center gap-1 ${
+                        isDarkMode
+                          ? 'bg-[#0f172a] text-[#e2e8f0] border-[#334155]'
+                          : 'bg-[#e2f0d9] text-[#0e2f0e] border-[#b4c6a6]'
+                      }`}
+                    >
+                      <BookOpen width={13} height={13} fill="none" stroke="currentColor" className="w-3.5 h-3.5" />
+                      <span>Çevrimdışı Sözlük</span>
+                    </span>
+                    <span
+                      className={`text-[11px] px-2.5 py-0.5 rounded-lg ${getPosBadgeClass(
+                        focusedDropdownWord.partOfSpeech
+                      )}`}
+                    >
+                      {focusedDropdownWord.offlinePosLabel ||
+                        getPosTurkishLabel(focusedDropdownWord.partOfSpeech)}
+                    </span>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => onToggleFavorite(focusedDropdownWord.id, focusedDropdownWord)}
+                  className={`inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3.5 py-1.5 rounded-xl border text-xs font-bold whitespace-nowrap shrink-0 transition-all active:scale-95 cursor-pointer ${
+                    focusedDropdownWord.isFavorite
+                      ? isDarkMode
+                        ? 'bg-[#064e3b] text-[#6ee7b7] border-[#34d399]'
+                        : 'bg-[#dcfce7] text-[#166534] border-[#86efac]'
+                      : isDarkMode
+                      ? 'bg-[#047857] hover:bg-[#059669] text-[#ffffff] border-[#34d399] shadow-xs'
+                      : 'bg-[#16a34a] hover:bg-[#15803d] text-[#ffffff] border-[#16a34a] shadow-xs'
+                  }`}
+                  title={focusedDropdownWord.isFavorite ? 'Defterimden Çıkar' : 'Deftere Ekle'}
+                >
+                  {focusedDropdownWord.isFavorite ? (
+                    <>
+                      <Check width={14} height={14} fill="none" stroke="currentColor" className="w-3.5 h-3.5" />
+                      <span>Defterde</span>
+                    </>
+                  ) : (
+                    <>
+                      <Plus width={14} height={14} fill="none" stroke="currentColor" className="w-3.5 h-3.5" />
+                      <span>Deftere Ekle</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              <div
+                className={`mt-3 pt-3 border-t ${
+                  isDarkMode ? 'border-[#334155]' : 'border-[#e2e8f0]'
+                }`}
+              >
+                <p
+                  className={`text-base sm:text-lg font-bold leading-snug break-words ${
+                    isDarkMode ? 'text-[#f8fafc]' : 'text-[#0f172a]'
+                  }`}
+                >
+                  {focusedDropdownWord.trMeaning || focusedDropdownWord.meaning}
+                </p>
+              </div>
+            </article>
+          )}
+
+          {totalResultCount > 1 && (
+            <div className="flex justify-center">
+              <button
+                type="button"
+                onClick={() => setSelectedDropdownItem(null)}
+                className={`px-4 py-2 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
+                  isDarkMode
+                    ? 'bg-[#1e293b] border-[#334155] text-[#6ee7b7] hover:bg-[#0f172a]'
+                    : 'bg-[#ffffff] border-[#b4c6a6] text-[#15803d] hover:bg-[#f3f9ef]'
+                }`}
+              >
+                Tüm Sonuçları Gör ({totalResultCount})
+              </button>
+            </div>
+          )}
+        </div>
       ) : totalResultCount === 0 ? (
         searchQuery.trim().length >= 2 ? null : (
           <div className="bg-[#ffffff] dark:bg-[#1e293b] rounded-3xl p-8 text-center border border-[#e2e8f0] dark:border-[#334155] transition-colors">
