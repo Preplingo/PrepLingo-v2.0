@@ -7,7 +7,7 @@ import {
   ChevronUp,
   CheckCircle2,
   Clock,
-  ArrowUpDown,
+  ArrowDownAZ,
   BookOpen,
   Mic,
   TrendingUp,
@@ -32,7 +32,7 @@ interface FavoritesViewProps {
 
 type FavoritesSubTab = 'saved' | 'progress';
 type FavPosFilter = 'all' | 'verb' | 'noun' | 'adj' | 'adv';
-type FavSortOption = 'recent' | 'alphabetical';
+type FavSortOption = 'recent' | 'az';
 
 export const FavoritesView: React.FC<FavoritesViewProps> = ({
   words,
@@ -70,18 +70,18 @@ export const FavoritesView: React.FC<FavoritesViewProps> = ({
     });
   }, []);
 
-  // Filter only favorited words
+  // Filter ONLY user's saved Defterim words (never pulls from general dictionary pool)
   const favoriteWords = useMemo(() => {
     return words.filter((w) => w.isFavorite);
   }, [words]);
 
-  // Apply POS filter and sorting
+  // Apply POS filter and non-mutating sorting exclusively over Defterim entries
   const filteredAndSortedWords = useMemo(() => {
-    let result = [...favoriteWords];
+    let indexed = favoriteWords.map((word, index) => ({ word, index }));
 
     // Filter by Part of Speech (supports multi-POS labels on offline dictionary entries too)
     if (posFilter !== 'all') {
-      result = result.filter((w) => {
+      indexed = indexed.filter(({ word: w }) => {
         const p = w.partOfSpeech;
         const t = w.type;
         const posTokens = (w.offlinePosLabel || '')
@@ -101,13 +101,29 @@ export const FavoritesView: React.FC<FavoritesViewProps> = ({
       });
     }
 
-    // Apply Sorting
-    if (sortOption === 'alphabetical') {
-      result.sort((a, b) => a.word.trim().localeCompare(b.word.trim(), 'en', { sensitivity: 'base' }));
+    // Copy array without mutating state and apply selected sort order
+    const sorted = [...indexed];
+    if (sortOption === 'az') {
+      sorted.sort((a, b) =>
+        a.word.word.trim().localeCompare(b.word.word.trim(), 'en', { sensitivity: 'base' })
+      );
+    } else {
+      // 'recent': newest addedAt first; legacy records without timestamp fall back to reverse insertion index
+      sorted.sort((a, b) => {
+        const timeA =
+          typeof a.word.addedAt === 'number' && Number.isFinite(a.word.addedAt)
+            ? a.word.addedAt
+            : a.index;
+        const timeB =
+          typeof b.word.addedAt === 'number' && Number.isFinite(b.word.addedAt)
+            ? b.word.addedAt
+            : b.index;
+        if (timeB !== timeA) return timeB - timeA;
+        return b.index - a.index;
+      });
     }
-    // 'recent' retains the order as passed (or custom order)
 
-    return result;
+    return sorted.map((item) => item.word);
   }, [favoriteWords, posFilter, sortOption]);
 
   // English Audio speech handler
@@ -321,18 +337,63 @@ export const FavoritesView: React.FC<FavoritesViewProps> = ({
               })}
             </div>
 
-            {/* Sort Toggle */}
+            {/* Sort Buttons: Son Eklenenler & A-Z Sıralama */}
             <div className="flex items-center gap-1.5 text-xs">
               <span className="text-[#475569] dark:text-[#94a3b8] hidden sm:inline">Sıralama:</span>
-              <button
-                type="button"
-                onClick={() => setSortOption(sortOption === 'recent' ? 'alphabetical' : 'recent')}
-                className="px-3 py-1.5 rounded-xl bg-[#f8fafc] dark:bg-[#0f172a] border border-[#e2e8f0] dark:border-[#334155] text-[#0f172a] dark:text-[#f8fafc] font-semibold hover:border-[#fb7185] transition-colors flex items-center gap-1.5 cursor-pointer shadow-2xs"
-                title="Sıralama biçimini değiştir"
+              <div
+                role="group"
+                aria-label="Defterim sıralama seçenekleri"
+                className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#f8fafc] dark:bg-[#0f172a] border border-[#e2e8f0] dark:border-[#334155]"
               >
-                <ArrowUpDown width={14} height={14} fill="none" stroke="#f43f5e" className="w-3.5 h-3.5" />
-                <span>{sortOption === 'recent' ? 'Son Eklenenler' : 'A-Z Alfabetik'}</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => setSortOption('recent')}
+                  aria-pressed={sortOption === 'recent'}
+                  style={
+                    sortOption === 'recent'
+                      ? { backgroundColor: '#e11d48', color: '#ffffff' }
+                      : undefined
+                  }
+                  className={`px-2.5 py-1.5 rounded-lg text-xs transition-all flex items-center gap-1.5 cursor-pointer ${
+                    sortOption === 'recent'
+                      ? 'bg-[#e11d48] text-[#ffffff] font-semibold shadow-sm'
+                      : 'bg-transparent text-[#475569] dark:text-[#cbd5e1] hover:bg-[#fff1f2] dark:hover:bg-[#334155] font-medium'
+                  }`}
+                >
+                  <Clock
+                    width={13}
+                    height={13}
+                    fill="none"
+                    stroke={sortOption === 'recent' ? '#ffffff' : '#f43f5e'}
+                    className="w-3.5 h-3.5 shrink-0"
+                  />
+                  <span>Son Eklenenler</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSortOption('az')}
+                  aria-pressed={sortOption === 'az'}
+                  style={
+                    sortOption === 'az'
+                      ? { backgroundColor: '#e11d48', color: '#ffffff' }
+                      : undefined
+                  }
+                  className={`px-2.5 py-1.5 rounded-lg text-xs transition-all flex items-center gap-1.5 cursor-pointer ${
+                    sortOption === 'az'
+                      ? 'bg-[#e11d48] text-[#ffffff] font-semibold shadow-sm'
+                      : 'bg-transparent text-[#475569] dark:text-[#cbd5e1] hover:bg-[#fff1f2] dark:hover:bg-[#334155] font-medium'
+                  }`}
+                >
+                  <ArrowDownAZ
+                    width={13}
+                    height={13}
+                    fill="none"
+                    stroke={sortOption === 'az' ? '#ffffff' : '#f43f5e'}
+                    className="w-3.5 h-3.5 shrink-0"
+                  />
+                  <span>A-Z Sıralama</span>
+                </button>
+              </div>
             </div>
           </div>
         )}

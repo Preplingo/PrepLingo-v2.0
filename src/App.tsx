@@ -26,6 +26,7 @@ import { getCachedOnlineWord } from './utils/onlineDictionary';
 
 const STORAGE_KEY_CUSTOM_WORDS = 'preplingo_custom_words_v1';
 const STORAGE_KEY_FAVS = 'preplingo_favs_v2';
+const STORAGE_KEY_FAVS_ADDED_AT = 'preplingo_favs_added_at_v1';
 const STORAGE_KEY_STATUS = 'preplingo_status_v2';
 const STORAGE_KEY_THEME = 'preplingo_theme_v2';
 const STORAGE_KEY_HIGHSCORE = 'preplingo_highscore_v2';
@@ -229,17 +230,55 @@ export default function App() {
             // ignore
           }
         }
-        const favSet = new Set(savedFavs ? JSON.parse(savedFavs) : []);
+        const savedFavsAddedAt = localStorage.getItem(STORAGE_KEY_FAVS_ADDED_AT);
+        const rawFavIds: string[] = savedFavs ? JSON.parse(savedFavs) : [];
+        const favSet = new Set<string>(Array.isArray(rawFavIds) ? rawFavIds : []);
+        const favOrderMap = new Map<string, number>();
+        if (Array.isArray(rawFavIds)) {
+          rawFavIds.forEach((fid, idx) => {
+            if (typeof fid === 'string') {
+              favOrderMap.set(fid, idx);
+            }
+          });
+        }
+        let addedAtMap: Record<string, number> = {};
+        if (savedFavsAddedAt) {
+          try {
+            const parsed = JSON.parse(savedFavsAddedAt);
+            if (parsed && typeof parsed === 'object') {
+              addedAtMap = parsed as Record<string, number>;
+            }
+          } catch {
+            addedAtMap = {};
+          }
+        }
         const statusMap: Record<string, WordStatus> = savedStatus ? JSON.parse(savedStatus) : {};
 
         // App-Level Shield: filter duplicates and keep the richest entry
         const mergedWords = deduplicateWordEntries([...customWords, ...INITIAL_WORDS]);
 
-        return mergedWords.map((w: WordEntry) => ({
-          ...w,
-          isFavorite: savedFavs !== null ? favSet.has(w.id) : Boolean(w.isFavorite),
-          status: statusMap[w.id] || w.status || 'calisiliyor',
-        }));
+        return mergedWords.map((w: WordEntry, idx: number) => {
+          const isFav = savedFavs !== null ? favSet.has(w.id) : Boolean(w.isFavorite);
+          let resolvedAddedAt: number | undefined;
+          if (isFav) {
+            if (typeof addedAtMap[w.id] === 'number' && Number.isFinite(addedAtMap[w.id])) {
+              resolvedAddedAt = addedAtMap[w.id];
+            } else if (typeof w.addedAt === 'number' && Number.isFinite(w.addedAt)) {
+              resolvedAddedAt = w.addedAt;
+            } else if (favOrderMap.has(w.id)) {
+              // Legacy record fallback: later insertion index in savedFavs sorts newer, strictly below Date.now()
+              resolvedAddedAt = (favOrderMap.get(w.id) ?? 0) + 1;
+            } else {
+              resolvedAddedAt = idx + 1;
+            }
+          }
+          return {
+            ...w,
+            isFavorite: isFav,
+            addedAt: resolvedAddedAt,
+            status: statusMap[w.id] || w.status || 'calisiliyor',
+          };
+        });
       } catch (e) {
         console.error('Error loading initial words:', e);
       }
@@ -894,12 +933,59 @@ export default function App() {
         }
       };
 
+      const readFavOrderAndMeta = (): {
+        favIds: string[];
+        addedAtMap: Record<string, number>;
+      } => {
+        let favIds: string[] = [];
+        let addedAtMap: Record<string, number> = {};
+        try {
+          const rawFavs = localStorage.getItem(STORAGE_KEY_FAVS);
+          if (rawFavs) {
+            const parsed = JSON.parse(rawFavs);
+            if (Array.isArray(parsed)) {
+              favIds = parsed.filter((x): x is string => typeof x === 'string');
+            }
+          }
+        } catch {
+          favIds = [];
+        }
+        try {
+          const rawMeta = localStorage.getItem(STORAGE_KEY_FAVS_ADDED_AT);
+          if (rawMeta) {
+            const parsed = JSON.parse(rawMeta);
+            if (parsed && typeof parsed === 'object') {
+              addedAtMap = { ...(parsed as Record<string, number>) };
+            }
+          }
+        } catch {
+          addedAtMap = {};
+        }
+        return { favIds, addedAtMap };
+      };
+
+      const { favIds: storedFavIds, addedAtMap } = readFavOrderAndMeta();
+      let nextFavIds = [...storedFavIds];
+
       let updated: WordEntry[];
       if (existingIndex !== -1) {
         const existing = prev[existingIndex];
         const nextIsFavorite = !existing.isFavorite;
-        const updatedEntry: WordEntry = { ...existing, isFavorite: nextIsFavorite };
+        const now = Date.now();
+        const updatedEntry: WordEntry = {
+          ...existing,
+          isFavorite: nextIsFavorite,
+          addedAt: nextIsFavorite ? now : undefined,
+        };
         updated = prev.map((w, idx) => (idx === existingIndex ? updatedEntry : w));
+
+        if (nextIsFavorite) {
+          addedAtMap[existing.id] = now;
+          nextFavIds = [...nextFavIds.filter((fid) => fid !== existing.id), existing.id];
+        } else {
+          delete addedAtMap[existing.id];
+          nextFavIds = nextFavIds.filter((fid) => fid !== existing.id);
+        }
 
         const isExternalEntry = Boolean(
           existing.isOfflineDict ||
@@ -924,6 +1010,7 @@ export default function App() {
           findExactInGeneralDictionary(cleanWord) ||
           findExactInGeneralDictionary(rawKey);
         if (resolvedWord) {
+          const now = Date.now();
           const wordClean = (resolvedWord.word || cleanWord || '').trim();
           const wordLower = wordClean.toLowerCase();
           const isOffline = Boolean(resolvedWord.isOfflineDict || id.startsWith('offline_'));
@@ -955,17 +1042,33 @@ export default function App() {
             isOfflineDict: isOffline,
             isOnlineDict: isOnline,
             isFavorite: true,
+            addedAt: now,
             status: resolvedWord.status || 'calisiliyor',
           };
 
           updated = deduplicateWordEntries([entryToAdd, ...prev]);
           persistExternalCustomWords(entryToAdd, true);
+          addedAtMap[entryToAdd.id] = now;
+          nextFavIds = [...nextFavIds.filter((fid) => fid !== entryToAdd.id), entryToAdd.id];
         } else {
           updated = prev;
         }
       }
-      const favIds = updated.filter((w) => w.isFavorite).map((w) => w.id);
-      localStorage.setItem(STORAGE_KEY_FAVS, JSON.stringify(favIds));
+
+      // Keep persisted IDs strictly synchronized with active favorites while preserving insertion order
+      const activeFavIdSet = new Set(updated.filter((w) => w.isFavorite).map((w) => w.id));
+      const syncedFavIds = nextFavIds.filter((fid) => activeFavIdSet.has(fid));
+      activeFavIdSet.forEach((fid) => {
+        if (!syncedFavIds.includes(fid)) {
+          syncedFavIds.push(fid);
+        }
+      });
+      try {
+        localStorage.setItem(STORAGE_KEY_FAVS, JSON.stringify(syncedFavIds));
+        localStorage.setItem(STORAGE_KEY_FAVS_ADDED_AT, JSON.stringify(addedAtMap));
+      } catch {
+        // ignore storage quota errors
+      }
       return updated;
     });
   };
@@ -975,12 +1078,53 @@ export default function App() {
     if (!wordIds || wordIds.length === 0) return;
     const idSet = new Set(wordIds);
     setWords((prev) => {
+      let storedFavIds: string[] = [];
+      let addedAtMap: Record<string, number> = {};
+      try {
+        const rawFavs = localStorage.getItem(STORAGE_KEY_FAVS);
+        if (rawFavs) {
+          const parsed = JSON.parse(rawFavs);
+          if (Array.isArray(parsed)) {
+            storedFavIds = parsed.filter((x): x is string => typeof x === 'string');
+          }
+        }
+      } catch {
+        storedFavIds = [];
+      }
+      try {
+        const rawMeta = localStorage.getItem(STORAGE_KEY_FAVS_ADDED_AT);
+        if (rawMeta) {
+          const parsed = JSON.parse(rawMeta);
+          if (parsed && typeof parsed === 'object') {
+            addedAtMap = { ...(parsed as Record<string, number>) };
+          }
+        }
+      } catch {
+        addedAtMap = {};
+      }
+
+      const baseNow = Date.now();
+      let offset = 0;
+      const newlyAddedIds: string[] = [];
+
       const existingIds = new Set(prev.map((w) => w.id));
       const newFallbacks = (fallbackEntries || [])
         .filter((entry) => idSet.has(entry.id) && !existingIds.has(entry.id))
-        .map((entry) => ({ ...entry, isFavorite: true }));
+        .map((entry) => {
+          const ts = baseNow + (++offset);
+          addedAtMap[entry.id] = ts;
+          newlyAddedIds.push(entry.id);
+          return { ...entry, isFavorite: true, addedAt: ts };
+        });
 
-      let updated = prev.map((w) => (idSet.has(w.id) ? { ...w, isFavorite: true } : w));
+      let updated = prev.map((w) => {
+        if (!idSet.has(w.id)) return w;
+        if (w.isFavorite) return w;
+        const ts = baseNow + (++offset);
+        addedAtMap[w.id] = ts;
+        newlyAddedIds.push(w.id);
+        return { ...w, isFavorite: true, addedAt: ts };
+      });
       if (newFallbacks.length > 0) {
         updated = deduplicateWordEntries([...newFallbacks, ...updated]);
         try {
@@ -992,8 +1136,23 @@ export default function App() {
           // ignore
         }
       }
-      const favIds = Array.from(new Set(updated.filter((w) => w.isFavorite).map((w) => w.id)));
-      localStorage.setItem(STORAGE_KEY_FAVS, JSON.stringify(favIds));
+
+      const activeFavIdSet = new Set(updated.filter((w) => w.isFavorite).map((w) => w.id));
+      const nextFavIds = [
+        ...storedFavIds.filter((fid) => activeFavIdSet.has(fid) && !newlyAddedIds.includes(fid)),
+        ...newlyAddedIds.filter((fid) => activeFavIdSet.has(fid)),
+      ];
+      activeFavIdSet.forEach((fid) => {
+        if (!nextFavIds.includes(fid)) {
+          nextFavIds.push(fid);
+        }
+      });
+      try {
+        localStorage.setItem(STORAGE_KEY_FAVS, JSON.stringify(nextFavIds));
+        localStorage.setItem(STORAGE_KEY_FAVS_ADDED_AT, JSON.stringify(addedAtMap));
+      } catch {
+        // ignore storage quota errors
+      }
       return updated;
     });
   };
@@ -1048,12 +1207,31 @@ export default function App() {
 
   // Custom word added by user is stored separately to scale seamlessly to 1000+ words
   const handleAddWord = (newWord: WordEntry) => {
-    setWords((prev) => deduplicateWordEntries([newWord, ...prev]));
+    const now = Date.now();
+    const enrichedWord: WordEntry = newWord.isFavorite
+      ? { ...newWord, addedAt: newWord.addedAt ?? now }
+      : newWord;
+    setWords((prev) => deduplicateWordEntries([enrichedWord, ...prev]));
     try {
       const savedCustom = localStorage.getItem(STORAGE_KEY_CUSTOM_WORDS);
       const customList: WordEntry[] = savedCustom ? JSON.parse(savedCustom) : [];
-      const updatedCustom = deduplicateWordEntries([newWord, ...customList]);
+      const updatedCustom = deduplicateWordEntries([enrichedWord, ...customList]);
       localStorage.setItem(STORAGE_KEY_CUSTOM_WORDS, JSON.stringify(updatedCustom));
+
+      if (enrichedWord.isFavorite) {
+        const rawFavs = localStorage.getItem(STORAGE_KEY_FAVS);
+        const favIds: string[] = rawFavs ? JSON.parse(rawFavs) : [];
+        const nextFavIds = [
+          ...(Array.isArray(favIds) ? favIds.filter((fid) => fid !== enrichedWord.id) : []),
+          enrichedWord.id,
+        ];
+        localStorage.setItem(STORAGE_KEY_FAVS, JSON.stringify(nextFavIds));
+
+        const rawMeta = localStorage.getItem(STORAGE_KEY_FAVS_ADDED_AT);
+        const addedAtMap: Record<string, number> = rawMeta ? JSON.parse(rawMeta) : {};
+        addedAtMap[enrichedWord.id] = enrichedWord.addedAt ?? now;
+        localStorage.setItem(STORAGE_KEY_FAVS_ADDED_AT, JSON.stringify(addedAtMap));
+      }
     } catch (e) {
       console.error('Error saving custom word:', e);
     }

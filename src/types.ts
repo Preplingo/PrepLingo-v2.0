@@ -44,6 +44,7 @@ export interface WordEntry {
 
   isCustom?: boolean;
   isFavorite?: boolean;
+  addedAt?: number; // Timestamp (ms) when saved to Defterim, used for 'Son Eklenenler' sorting
   isGeneralDict?: boolean; // True when retrieved from the lightweight secondary general dictionary
   isOfflineDict?: boolean; // True when retrieved from external public/sozluk.json offline dictionary
   offlinePosLabel?: string; // Raw Turkish part-of-speech label from public/sozluk.json (e.g., 'İsim', 'Fiil')
