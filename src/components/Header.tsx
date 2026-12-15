@@ -1,6 +1,7 @@
 import React from 'react';
 import { Moon, Sun, Plus, Info, ArrowLeft } from 'lucide-react';
 import { AppLogo } from './AppLogo';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface HeaderProps {
   onOpenAddWord: () => void;
@@ -106,8 +107,11 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
         </div>
 
-        {/* Right-Side Action Controls: Kelime Ekle, Bilgi, and Gece/Gündüz Modu */}
+        {/* Right-Side Action Controls: İndir (Web only), Kelime Ekle, Bilgi, and Gece/Gündüz Modu */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {/* Web Browser Download / iOS 26 Add to Home Screen Button (hidden in APK & standalone PWA) */}
+          <PWAInstallButton compact={!isHome} />
+
           {/* Add Custom Word Button (Icon on mobile, text on md+) */}
           <button
             type="button"

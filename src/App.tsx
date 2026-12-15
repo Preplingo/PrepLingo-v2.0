@@ -1,6 +1,4 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
-import { Capacitor } from '@capacitor/core';
-import { App as CapacitorApp } from '@capacitor/app';
 import { WordEntry, ActiveTab, WordStatus } from './types';
 import { runBackHandlers, subscribeOverlayOpened } from './utils/backButtonGuard';
 import { INITIAL_WORDS, deduplicateWordEntries } from './data/initialWords';
@@ -57,6 +55,38 @@ export interface NewRecordFlags {
   classic: boolean;
   timeAttack: boolean;
 }
+
+interface CapacitorAppPluginLike {
+  addListener?: (
+    eventName: 'backButton',
+    listenerFunc: () => void
+  ) =>
+    | Promise<{ remove: () => Promise<void> | void }>
+    | { remove: () => Promise<void> | void };
+  exitApp?: () => Promise<void> | void;
+}
+
+interface WindowWithCapacitor extends Window {
+  Capacitor?: {
+    isNativePlatform?: () => boolean;
+    Plugins?: {
+      App?: CapacitorAppPluginLike;
+    };
+  };
+}
+
+const getCapacitorRuntime = () => {
+  if (typeof window === 'undefined') return undefined;
+  return (window as WindowWithCapacitor).Capacitor;
+};
+
+const isCapacitorNative = (): boolean => {
+  try {
+    return getCapacitorRuntime()?.isNativePlatform?.() === true;
+  } catch {
+    return false;
+  }
+};
 
 export default function App() {
   // Animated Splash Screen state - displays for 3s on first load per session
@@ -640,60 +670,78 @@ export default function App() {
     setShowExitToast(false);
   }, []);
 
-  const closeOpenOverlays = useCallback((): boolean => {
-    let hadOpenOverlay = false;
+  const closeTopOverlay = useCallback((): boolean => {
+    // 1) Child LIFO overlays first (word detail modal, iOS guide modal, floating search list, active match round, etc.)
+    if (runBackHandlers()) {
+      return true;
+    }
+    // 2) App-level modals (one topmost modal per back press)
     if (isDiscoverOpenRef.current) {
       setIsDiscoverOpen(false);
-      hadOpenOverlay = true;
-    }
-    if (isAboutOpenRef.current) {
-      setIsAboutOpen(false);
-      hadOpenOverlay = true;
+      return true;
     }
     if (isAddWordOpenRef.current) {
       setIsAddWordOpen(false);
-      hadOpenOverlay = true;
+      return true;
     }
-    if (runBackHandlers()) {
-      hadOpenOverlay = true;
+    if (isAboutOpenRef.current) {
+      setIsAboutOpen(false);
+      return true;
     }
-    return hadOpenOverlay;
+    return false;
   }, []);
 
-  const armGuard = useCallback(() => {
-    if (typeof window === 'undefined' || Capacitor.isNativePlatform()) return;
+  const pushHistoryGuard = useCallback(() => {
+    if (typeof window === 'undefined' || isCapacitorNative()) return;
     if (isGuardArmedRef.current) return;
     try {
-      window.history.pushState({ appGuard: Date.now() }, '', window.location.href);
+      window.history.pushState({ preplingoBackGuard: true }, '', window.location.href);
       isGuardArmedRef.current = true;
     } catch {
       // Ignore History API restrictions in sandboxed environments
     }
   }, []);
 
-  // Native Android Hardware Back Button Safety Valve (@capacitor/app)
+  // Single Unified Back-Button Manager (handles both Browser popstate and Capacitor Android backButton)
   useEffect(() => {
-    if (!Capacitor.isNativePlatform()) return;
+    if (typeof window === 'undefined') return;
 
+    const nativeRuntime = isCapacitorNative();
     let isMounted = true;
-    let removeListener: (() => Promise<void>) | null = null;
+    let removeNativeListener: (() => Promise<void> | void) | null = null;
 
-    CapacitorApp.addListener('backButton', () => {
-      // 1) If any modal, Word of the Day, Info (i), word detail card, or search pop-up is open -> close it first
-      if (closeOpenOverlays()) {
+    // Arm a single safe history guard entry on startup for web browsers & PWAs
+    if (!nativeRuntime) {
+      pushHistoryGuard();
+    }
+
+    const handleUnifiedBack = (source: 'popstate' | 'native') => {
+      if (source === 'popstate') {
+        isGuardArmedRef.current = false;
+      }
+
+      // a) & b) Close topmost open modal/detail/iOS guide or floating search results list first
+      if (closeTopOverlay()) {
         clearExitToast();
+        if (source === 'popstate') {
+          pushHistoryGuard();
+        }
         return;
       }
 
-      // 2) If on a secondary tab -> return to Sözlük home screen
+      // c) If not on the leftmost "Sözlük" tab, navigate back to "Sözlük" without exiting
       if (activeTabRef.current !== 'dictionary') {
         clearExitToast();
+        pendingEntryOffsetRef.current = 0;
         setActiveTab('dictionary');
         window.scrollTo({ top: 0, behavior: 'smooth' });
+        if (source === 'popstate') {
+          pushHistoryGuard();
+        }
         return;
       }
 
-      // 3) On home screen with no open modal -> 2s double-back exit confirmation with App.exitApp()
+      // d) Already on "Sözlük" with no open modals: require a second press within 2 seconds to exit
       if (!canExitRef.current) {
         canExitRef.current = true;
         setShowExitToast(true);
@@ -705,121 +753,98 @@ export default function App() {
           exitTimerRef.current = null;
           canExitRef.current = false;
           setShowExitToast(false);
+          // Re-arm browser guard if the 2s exit window expired without a second back press
+          if (source === 'popstate') {
+            pushHistoryGuard();
+          }
         }, 2000);
         return;
       }
 
+      // Second press within 2 seconds -> allow exit
       clearExitToast();
-      CapacitorApp.exitApp();
-    })
-      .then((handle) => {
-        if (!isMounted) {
-          handle.remove();
-        } else {
-          removeListener = () => handle.remove();
+      if (source === 'native') {
+        try {
+          getCapacitorRuntime()?.Plugins?.App?.exitApp?.();
+        } catch {
+          // ignore if unavailable
         }
-      })
-      .catch(() => {
-        // Ignore if plugin is unavailable
-      });
+      }
+      // On web popstate, the guard entry was already popped so the browser exits naturally
+    };
+
+    const handlePopState = () => {
+      if (isCapacitorNative()) return;
+      handleUnifiedBack('popstate');
+    };
+
+    const unsubscribeOverlay = subscribeOverlayOpened(() => {
+      if (canExitRef.current) {
+        clearExitToast();
+      }
+      if (!isCapacitorNative()) {
+        pushHistoryGuard();
+      }
+    });
+
+    if (!nativeRuntime) {
+      window.addEventListener('popstate', handlePopState);
+    }
+
+    // Safely attach Capacitor Android hardware backButton listener via runtime window.Capacitor (no top-level import)
+    const capAppPlugin = getCapacitorRuntime()?.Plugins?.App;
+    if (capAppPlugin && typeof capAppPlugin.addListener === 'function') {
+      try {
+        const listenerResult = capAppPlugin.addListener('backButton', () => {
+          handleUnifiedBack('native');
+        });
+        Promise.resolve(listenerResult)
+          .then((handle) => {
+            if (!handle || typeof handle.remove !== 'function') return;
+            if (!isMounted) {
+              handle.remove();
+            } else {
+              removeNativeListener = () => handle.remove();
+            }
+          })
+          .catch(() => {
+            // Ignore if native listener registration is unavailable
+          });
+      } catch {
+        // Ignore runtime plugin errors
+      }
+    }
 
     return () => {
       isMounted = false;
-      if (removeListener) {
-        removeListener();
+      unsubscribeOverlay();
+      if (!nativeRuntime) {
+        window.removeEventListener('popstate', handlePopState);
+      }
+      if (removeNativeListener) {
+        try {
+          removeNativeListener();
+        } catch {
+          // ignore
+        }
       }
       if (exitTimerRef.current !== null) {
         window.clearTimeout(exitTimerRef.current);
         exitTimerRef.current = null;
       }
     };
-  }, [clearExitToast, closeOpenOverlays]);
+  }, [clearExitToast, closeTopOverlay, pushHistoryGuard]);
 
-  // Arm web history guard when navigating away from Sözlük or opening a modal (non-native browsers)
+  // Keep web history guard armed whenever user opens an app-level modal or switches away from Sözlük
   useEffect(() => {
-    if (Capacitor.isNativePlatform()) return;
+    if (isCapacitorNative()) return;
     if (activeTab !== 'dictionary' || isAboutOpen || isAddWordOpen || isDiscoverOpen) {
       if (canExitRef.current) {
         clearExitToast();
       }
-      if (!isGuardArmedRef.current) {
-        armGuard();
-      }
+      pushHistoryGuard();
     }
-  }, [activeTab, isAboutOpen, isAddWordOpen, isDiscoverOpen, armGuard, clearExitToast]);
-
-  // Also arm web history guard if a child component opens a word detail card or autocomplete pop-up
-  useEffect(() => {
-    if (Capacitor.isNativePlatform()) return;
-    return subscribeOverlayOpened(() => {
-      if (canExitRef.current) {
-        clearExitToast();
-      }
-      if (!isGuardArmedRef.current) {
-        armGuard();
-      }
-    });
-  }, [armGuard, clearExitToast]);
-
-  // Document-level pointerdown guard lock + single window popstate listener (web browsers only)
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof document === 'undefined' || Capacitor.isNativePlatform()) return;
-
-    const handlePointerDown = () => {
-      if (isGuardArmedRef.current === false) {
-        armGuard();
-      }
-    };
-
-    const handlePopState = () => {
-      // a) Close any open modal, Word of the Day, Info (i) window, word detail card, or live autocomplete pop-up
-      if (closeOpenOverlays()) {
-        clearExitToast();
-        isGuardArmedRef.current = false;
-        return;
-      }
-
-      // b) No open overlay and active tab is not Sözlük -> switch to Sözlük
-      if (activeTabRef.current !== 'dictionary') {
-        clearExitToast();
-        setActiveTab('dictionary');
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-        isGuardArmedRef.current = false;
-        return;
-      }
-
-      // c) Active tab is Sözlük and no open overlay
-      if (canExitRef.current === false) {
-        canExitRef.current = true;
-        isGuardArmedRef.current = false;
-        setShowExitToast(true);
-
-        if (exitTimerRef.current !== null) {
-          window.clearTimeout(exitTimerRef.current);
-        }
-        exitTimerRef.current = window.setTimeout(() => {
-          exitTimerRef.current = null;
-          canExitRef.current = false;
-          setShowExitToast(false);
-        }, 2000);
-        return;
-      }
-
-      // canExitRef.current === true -> do not block, allow exiting naturally
-    };
-
-    document.addEventListener('pointerdown', handlePointerDown, { capture: true, passive: true });
-    window.addEventListener('popstate', handlePopState);
-
-    return () => {
-      document.removeEventListener('pointerdown', handlePointerDown, { capture: true });
-      window.removeEventListener('popstate', handlePopState);
-      if (exitTimerRef.current !== null) {
-        window.clearTimeout(exitTimerRef.current);
-        exitTimerRef.current = null;
-      }
-    };
-  }, [armGuard, clearExitToast, closeOpenOverlays]);
+  }, [activeTab, isAboutOpen, isAddWordOpen, isDiscoverOpen, clearExitToast, pushHistoryGuard]);
 
   // Sync favorites to localStorage with O(1) set operations & full offline/online dictionary persistence
   const handleToggleFavorite = (id: string, fallbackEntry?: WordEntry) => {
