@@ -1310,7 +1310,7 @@ export default function App() {
         color: darkMode ? '#F8FAFC' : '#0E2F0E',
         overscrollBehaviorX: 'none',
       }}
-      className="min-h-screen overflow-x-hidden overscroll-x-none bg-[#E2F0D9] dark:bg-[#0F172A] text-[#0E2F0E] dark:text-[#F8FAFC] flex flex-col font-['Plus_Jakarta_Sans',sans-serif] transition-colors"
+      className="min-h-screen overflow-x-clip overscroll-x-none bg-[#E2F0D9] dark:bg-[#0F172A] text-[#0E2F0E] dark:text-[#F8FAFC] flex flex-col font-['Plus_Jakarta_Sans',sans-serif] transition-colors"
     >
       {/* Animated Splash Screen on first load (~1.2s smooth 0-100% + 150ms hold) */}
       {showSplash && (

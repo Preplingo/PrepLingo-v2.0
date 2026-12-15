@@ -32,7 +32,7 @@ export const Header: React.FC<HeaderProps> = ({
         backgroundColor: darkMode ? '#1E293B' : '#FFFFFF',
         borderBottomColor: darkMode ? '#334155' : '#B4C6A6',
       }}
-      className="sticky top-0 z-30 w-full bg-[#FFFFFF] dark:bg-[#1E293B] border-b border-[#B4C6A6] dark:border-[#334155] transition-colors overflow-x-hidden"
+      className="sticky top-0 z-40 w-full bg-[#FFFFFF] dark:bg-[#1E293B] border-b border-[#B4C6A6] dark:border-[#334155] transition-colors overflow-x-clip"
     >
       <div className="max-w-6xl mx-auto px-2.5 sm:px-6 h-16 flex items-center justify-between gap-1.5 sm:gap-4">
         {/* Left Side: Prominent 44px+ Back to Home ("← Ana Sayfa") button on all sub-screens + Brand */}
