@@ -47,6 +47,45 @@ import {
 import { DailyDiscoveryCards } from './DailyDiscoveryCards';
 import { DictionaryWordDetailModal } from './DictionaryWordDetailModal';
 
+// Isolated SpeechRecognition types strictly for DictionaryView voice search (never shared with SpeakingPractice)
+type SearchVoiceLang = 'en-US' | 'tr-TR';
+
+interface SearchSpeechRecognitionAlternative {
+  transcript?: string;
+}
+
+interface SearchSpeechRecognitionResult {
+  isFinal?: boolean;
+  length: number;
+  [index: number]: SearchSpeechRecognitionAlternative | undefined;
+}
+
+interface SearchSpeechRecognitionEvent {
+  results: {
+    length: number;
+    [index: number]: SearchSpeechRecognitionResult | undefined;
+  };
+}
+
+interface SearchSpeechRecognitionErrorEvent {
+  error?: string;
+}
+
+interface SearchSpeechRecognitionInstance {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  maxAlternatives: number;
+  onresult: ((event: SearchSpeechRecognitionEvent) => void) | null;
+  onerror: ((event: SearchSpeechRecognitionErrorEvent) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
+}
+
+type SearchSpeechRecognitionConstructor = new () => SearchSpeechRecognitionInstance;
+
 const matchesPartOfSpeechFilter = (item: WordEntry, filter: PosFilter): boolean => {
   if (filter === 'all') return true;
   const pos = item.partOfSpeech;
@@ -167,6 +206,436 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
   const searchBoxContainerRef = useRef<HTMLDivElement>(null);
   const shouldClearOnNextTapRef = useRef<boolean>(false);
 
+  // Completely isolated Dictionary Voice Search state & refs (never shared with SpeakingPractice)
+  const [micLang, setMicLang] = useState<SearchVoiceLang>('en-US');
+  const [isSearchListening, setIsSearchListening] = useState<boolean>(false);
+  const [isRetryingTurkish, setIsRetryingTurkish] = useState<boolean>(false);
+  const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
+
+  const searchRecognitionRef = useRef<SearchSpeechRecognitionInstance | null>(null);
+  const searchTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const voiceNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const searchCancelledRef = useRef<boolean>(false);
+  const hasRetriedTurkishRef = useRef<boolean>(false);
+  const userSelectedMicLangRef = useRef<SearchVoiceLang>('en-US');
+  const iosLatestTranscriptRef = useRef<string>('');
+  const pendingTurkishRetryRef = useRef<boolean>(false);
+  const isMountedRef = useRef<boolean>(true);
+
+  const voiceLookupSnapshotRef = useRef({
+    prepCardWords,
+    prepCardWordSet,
+    cefrFilter,
+    posFilter,
+    statusFilter,
+  });
+  voiceLookupSnapshotRef.current = {
+    prepCardWords,
+    prepCardWordSet,
+    cefrFilter,
+    posFilter,
+    statusFilter,
+  };
+
+  const clearSearchTimeout = () => {
+    if (searchTimeoutRef.current !== null) {
+      clearTimeout(searchTimeoutRef.current);
+      searchTimeoutRef.current = null;
+    }
+  };
+
+  const showVoiceNotice = (message: string) => {
+    if (!isMountedRef.current) return;
+    if (voiceNoticeTimerRef.current !== null) {
+      clearTimeout(voiceNoticeTimerRef.current);
+      voiceNoticeTimerRef.current = null;
+    }
+    setVoiceNotice(message);
+    voiceNoticeTimerRef.current = setTimeout(() => {
+      voiceNoticeTimerRef.current = null;
+      if (isMountedRef.current) {
+        setVoiceNotice(null);
+      }
+    }, 4000);
+  };
+
+  const stopSearchRecognition = (markCancelled = true) => {
+    if (markCancelled) {
+      searchCancelledRef.current = true;
+    }
+    pendingTurkishRetryRef.current = false;
+    iosLatestTranscriptRef.current = '';
+    clearSearchTimeout();
+
+    const activeRec = searchRecognitionRef.current;
+    searchRecognitionRef.current = null;
+    if (activeRec) {
+      try {
+        activeRec.onresult = null;
+        activeRec.onerror = null;
+        activeRec.onend = null;
+        activeRec.abort();
+      } catch {
+        // ignore abort exceptions
+      }
+    }
+
+    if (isMountedRef.current) {
+      setIsSearchListening(false);
+      setIsRetryingTurkish(false);
+    }
+  };
+
+  // Unmount cleanup for isolated Dictionary Voice Search
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (voiceNoticeTimerRef.current !== null) {
+        clearTimeout(voiceNoticeTimerRef.current);
+        voiceNoticeTimerRef.current = null;
+      }
+      stopSearchRecognition(true);
+    };
+  }, []);
+
+  // Restore default İNG label when search box is cleared and user did not manually pick TUR
+  useEffect(() => {
+    if (searchQuery === '' && !isSearchListening && !pendingTurkishRetryRef.current) {
+      if (userSelectedMicLangRef.current !== 'tr-TR') {
+        setMicLang('en-US');
+      }
+      hasRetriedTurkishRef.current = false;
+      setIsRetryingTurkish(false);
+    }
+  }, [searchQuery, isSearchListening]);
+
+  // Synchronous local dictionary match check (Tier 1 + Tier 2) for 1-time automatic Turkish fallback
+  const hasLocalDictionaryMatches = (trimmedQuery: string): boolean => {
+    if (!trimmedQuery) return false;
+    const snap = voiceLookupSnapshotRef.current;
+    const canUseOfflineDict = snap.cefrFilter === 'Tümü' && snap.statusFilter === 'all';
+    const filteredPrep = snap.prepCardWords.filter((item) => {
+      if (snap.cefrFilter !== 'Tümü') {
+        if (snap.cefrFilter === 'A1-A2') {
+          if (item.cefrLevel !== 'A1' && item.cefrLevel !== 'A2') return false;
+        } else if (snap.cefrFilter === 'B1-B2') {
+          if (item.cefrLevel !== 'B1' && item.cefrLevel !== 'B2') return false;
+        } else if (item.cefrLevel !== snap.cefrFilter) {
+          return false;
+        }
+      }
+      if (!matchesPartOfSpeechFilter(item, snap.posFilter)) return false;
+      if (snap.statusFilter !== 'all' && item.status !== snap.statusFilter) return false;
+      return true;
+    });
+
+    const detectedDir = detectSearchDirection(trimmedQuery, snap.prepCardWords, snap.prepCardWordSet);
+
+    if (detectedDir === 'tr-en') {
+      const prepTr = buildTurkishGroupedResults(trimmedQuery, filteredPrep, [], snap.prepCardWordSet);
+      if (prepTr.length > 0) return true;
+      if (canUseOfflineDict) {
+        const offlineTr = searchOfflineDictionaryTurkish(trimmedQuery, 20, snap.prepCardWordSet).filter(
+          (item) => matchesPartOfSpeechFilter(item, snap.posFilter)
+        );
+        if (offlineTr.length > 0) return true;
+      }
+      return false;
+    }
+
+    const queryTrLower = toTurkishLower(trimmedQuery);
+    const normQuery = normalizeForSearch(trimmedQuery);
+    const queryTokens = normQuery ? normQuery.split(' ').filter(Boolean) : [];
+    const isMultiWord = queryTokens.length > 1;
+
+    const hasPrepEn = filteredPrep.some((item) => {
+      const idx = getWordSearchIndex(item);
+      if (idx.wordLower.startsWith(queryTrLower) || idx.wordNorm.startsWith(normQuery)) {
+        return true;
+      }
+      if (isMultiWord) {
+        return queryTokens.every((qt) => idx.wordTokens.some((wt) => wt.startsWith(qt)));
+      }
+      return false;
+    });
+    if (hasPrepEn) return true;
+
+    if (canUseOfflineDict) {
+      const offlineEn = searchOfflineDictionaryEnglish(trimmedQuery, 15, snap.prepCardWordSet).filter(
+        (item) => matchesPartOfSpeechFilter(item, snap.posFilter)
+      );
+      if (offlineEn.length > 0) return true;
+    }
+    return false;
+  };
+
+  const startVoiceSearch = (langToUse: SearchVoiceLang, isRetryAttempt = false) => {
+    const SpeechRecognitionCtor: SearchSpeechRecognitionConstructor | undefined =
+      typeof window !== 'undefined'
+        ? ((window as unknown as {
+            SpeechRecognition?: SearchSpeechRecognitionConstructor;
+            webkitSpeechRecognition?: SearchSpeechRecognitionConstructor;
+          }).SpeechRecognition ||
+          (window as unknown as {
+            webkitSpeechRecognition?: SearchSpeechRecognitionConstructor;
+          }).webkitSpeechRecognition)
+        : undefined;
+
+    if (!SpeechRecognitionCtor) {
+      showVoiceNotice(
+        "Bu tarayıcıda sesli arama desteklenmiyor. iPhone'da Safari veya Android'de Chrome kullanabilirsiniz."
+      );
+      return;
+    }
+
+    ensureOfflineDictionaryLoaded();
+
+    // Safely detach any previous instance before creating a fresh one
+    stopSearchRecognition(false);
+
+    const isIOSDevice =
+      typeof navigator !== 'undefined' &&
+      (/iPad|iPhone|iPod/.test(navigator.userAgent) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+
+    searchCancelledRef.current = false;
+    pendingTurkishRetryRef.current = false;
+    iosLatestTranscriptRef.current = '';
+    if (!isRetryAttempt) {
+      hasRetriedTurkishRef.current = false;
+    }
+
+    let handledResult = false;
+    const recognition = new SpeechRecognitionCtor();
+    searchRecognitionRef.current = recognition;
+    recognition.lang = langToUse;
+    recognition.continuous = false;
+    recognition.interimResults = isIOSDevice;
+    recognition.maxAlternatives = 1;
+
+    const commitTranscript = (rawTranscript: string) => {
+      const cleaned = rawTranscript
+        .trim()
+        .replace(/[.,?!]+$/g, '')
+        .trim();
+
+      if (!cleaned) {
+        if (isRetryAttempt) {
+          setMicLang(userSelectedMicLangRef.current);
+          hasRetriedTurkishRef.current = false;
+        }
+        return;
+      }
+
+      if (
+        langToUse === 'en-US' &&
+        !isRetryAttempt &&
+        !hasRetriedTurkishRef.current &&
+        !hasLocalDictionaryMatches(cleaned)
+      ) {
+        hasRetriedTurkishRef.current = true;
+        pendingTurkishRetryRef.current = true;
+        shouldClearOnNextTapRef.current = false;
+        setSearchQuery('');
+        setManualDirection(null);
+        setIsFloatingOpen(false);
+        setSelectedDropdownItem(null);
+        setOnlineResults([]);
+        setOnlineErrorReason(null);
+        setMicLang('tr-TR');
+        setIsRetryingTurkish(true);
+        return;
+      }
+
+      shouldClearOnNextTapRef.current = false;
+      setManualDirection(null);
+      setSelectedDropdownItem(null);
+      setOnlineResults([]);
+      setOnlineErrorReason(null);
+      setSearchQuery(cleaned);
+      setIsFloatingOpen(true);
+      setActiveRowIndex(-1);
+      hasRetriedTurkishRef.current = false;
+      setIsRetryingTurkish(false);
+      if (userSelectedMicLangRef.current !== 'tr-TR') {
+        setMicLang('en-US');
+      }
+    };
+
+    recognition.onresult = (event: SearchSpeechRecognitionEvent) => {
+      if (searchRecognitionRef.current !== recognition || searchCancelledRef.current) return;
+      let transcript = '';
+      for (let i = 0; i < event.results.length; i++) {
+        const alt = event.results[i]?.[0];
+        if (alt?.transcript) {
+          transcript += (transcript ? ' ' : '') + alt.transcript;
+        }
+      }
+
+      if (isIOSDevice) {
+        iosLatestTranscriptRef.current = transcript;
+        return;
+      }
+
+      if (handledResult) return;
+      handledResult = true;
+      commitTranscript(transcript);
+    };
+
+    recognition.onerror = (event: SearchSpeechRecognitionErrorEvent) => {
+      if (searchRecognitionRef.current !== recognition) return;
+      clearSearchTimeout();
+      searchRecognitionRef.current = null;
+      pendingTurkishRetryRef.current = false;
+      iosLatestTranscriptRef.current = '';
+
+      if (!isMountedRef.current) return;
+      setIsSearchListening(false);
+      setIsRetryingTurkish(false);
+
+      const errCode = event?.error || '';
+
+      if (isRetryAttempt) {
+        setMicLang(userSelectedMicLangRef.current);
+        hasRetriedTurkishRef.current = false;
+        if (!searchCancelledRef.current) {
+          showVoiceNotice(
+            'Eşleşme bulunamadı. Türkçe aramak için TUR seçip mikrofona tekrar dokunun.'
+          );
+        }
+        return;
+      }
+
+      if (errCode === 'aborted' || searchCancelledRef.current) {
+        return;
+      }
+
+      if (errCode === 'not-allowed' || errCode === 'service-not-allowed') {
+        showVoiceNotice(
+          "Sesli arama için mikrofon izni verin. iPhone'da Safari kullanın ve Ayarlar > Genel > Klavye > Dikte seçeneğini açın."
+        );
+      }
+    };
+
+    recognition.onend = () => {
+      if (searchRecognitionRef.current !== recognition) return;
+      clearSearchTimeout();
+      searchRecognitionRef.current = null;
+
+      if (!isMountedRef.current) return;
+
+      if (isIOSDevice && !searchCancelledRef.current && !handledResult) {
+        const captured = iosLatestTranscriptRef.current.trim();
+        iosLatestTranscriptRef.current = '';
+        if (captured) {
+          handledResult = true;
+          commitTranscript(captured);
+        }
+      }
+
+      if (pendingTurkishRetryRef.current && !searchCancelledRef.current) {
+        pendingTurkishRetryRef.current = false;
+        startVoiceSearch('tr-TR', true);
+        return;
+      }
+
+      setIsSearchListening(false);
+      setIsRetryingTurkish(false);
+
+      if (isRetryAttempt) {
+        setMicLang(userSelectedMicLangRef.current);
+        hasRetriedTurkishRef.current = false;
+        if (!handledResult && !searchCancelledRef.current) {
+          showVoiceNotice(
+            'Eşleşme bulunamadı. Türkçe aramak için TUR seçip mikrofona tekrar dokunun.'
+          );
+        }
+      } else if (userSelectedMicLangRef.current !== 'tr-TR') {
+        setMicLang('en-US');
+      }
+    };
+
+    // 8-second safety timeout: abort and reset pulse if listening hangs
+    clearSearchTimeout();
+    searchTimeoutRef.current = setTimeout(() => {
+      if (searchRecognitionRef.current !== recognition) return;
+      clearSearchTimeout();
+      try {
+        recognition.abort();
+      } catch {
+        // ignore
+      }
+      if (searchRecognitionRef.current === recognition) {
+        searchRecognitionRef.current = null;
+      }
+      pendingTurkishRetryRef.current = false;
+      iosLatestTranscriptRef.current = '';
+      if (isMountedRef.current) {
+        setIsSearchListening(false);
+        setIsRetryingTurkish(false);
+        if (isRetryAttempt) {
+          setMicLang(userSelectedMicLangRef.current);
+          hasRetriedTurkishRef.current = false;
+          showVoiceNotice(
+            'Eşleşme bulunamadı. Türkçe aramak için TUR seçip mikrofona tekrar dokunun.'
+          );
+        }
+      }
+    }, 8000);
+
+    try {
+      setVoiceNotice(null);
+      setIsSearchListening(true);
+      setIsRetryingTurkish(isRetryAttempt);
+      recognition.start();
+    } catch {
+      clearSearchTimeout();
+      if (searchRecognitionRef.current === recognition) {
+        searchRecognitionRef.current = null;
+      }
+      pendingTurkishRetryRef.current = false;
+      iosLatestTranscriptRef.current = '';
+      setIsSearchListening(false);
+      setIsRetryingTurkish(false);
+      if (isRetryAttempt) {
+        setMicLang(userSelectedMicLangRef.current);
+        hasRetriedTurkishRef.current = false;
+        showVoiceNotice(
+          'Eşleşme bulunamadı. Türkçe aramak için TUR seçip mikrofona tekrar dokunun.'
+        );
+      } else {
+        showVoiceNotice(
+          "Sesli arama için mikrofon izni verin. iPhone'da Safari kullanın ve Ayarlar > Genel > Klavye > Dikte seçeneğini açın."
+        );
+      }
+    }
+  };
+
+  const handleMicButtonClick = () => {
+    if (isSearchListening) {
+      stopSearchRecognition(true);
+      if (userSelectedMicLangRef.current !== 'tr-TR') {
+        setMicLang('en-US');
+      }
+      hasRetriedTurkishRef.current = false;
+      return;
+    }
+    startVoiceSearch(micLang, false);
+  };
+
+  const handleToggleMicLang = () => {
+    if (isSearchListening) {
+      stopSearchRecognition(true);
+    }
+    setMicLang((prev) => {
+      const next: SearchVoiceLang = prev === 'en-US' ? 'tr-TR' : 'en-US';
+      userSelectedMicLangRef.current = next;
+      hasRetriedTurkishRef.current = false;
+      return next;
+    });
+  };
+
   // Dismiss floating live results overlay when tapping/clicking outside search bar + floating list
   useEffect(() => {
     if (!isFloatingOpen) return;
@@ -242,15 +711,6 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
   );
 
   const effectiveDirection: SearchDirection = manualDirection ?? autoDirection;
-
-  const handleToggleDirection = () => {
-    setManualDirection((prev) => {
-      const current = prev ?? autoDirection;
-      return current === 'en-tr' ? 'tr-en' : 'en-tr';
-    });
-    setActiveRowIndex(-1);
-    ensureOfflineDictionaryLoaded();
-  };
 
   // Reset pagination batch count and single dropdown selection when search, direction, or filters change
   useEffect(() => {
@@ -1642,6 +2102,9 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
               value={searchQuery}
               onChange={(e) => {
                 const nextVal = e.target.value;
+                if (nextVal.length > 0 && isSearchListening) {
+                  stopSearchRecognition(true);
+                }
                 shouldClearOnNextTapRef.current = false;
                 setSearchQuery(nextVal);
                 if (nextVal === '') {
@@ -1683,32 +2146,80 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
                 }
               }}
               onKeyDown={handleKeyDown}
-              placeholder="Kelime veya anlam ara (İngilizce / Türkçe)..."
+              placeholder={
+                isSearchListening
+                  ? isRetryingTurkish
+                    ? 'Türkçe dinleniyor, tekrar söyleyin...'
+                    : micLang === 'tr-TR'
+                    ? 'Dinliyor (TUR)...'
+                    : 'Dinliyor (İNG)...'
+                  : 'Kelime ara...'
+              }
               className={`preplingo-search-input w-full pl-11 py-3.5 rounded-2xl text-sm sm:text-base font-medium ${
-                searchQuery ? 'pr-[152px] sm:pr-[160px]' : 'pr-[116px] sm:pr-[124px]'
+                searchQuery.length > 0
+                  ? 'pr-[88px] sm:pr-[92px]'
+                  : 'pr-[134px] sm:pr-[140px]'
               }`}
               autoComplete="off"
               spellCheck="false"
             />
 
-            {/* Right-side Controls: High-Contrast EN->TR / TR->EN Badge + Clear X Button + Search Button */}
-            <div className="absolute right-2 inset-y-0 flex items-center gap-1">
-              <button
-                type="button"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={handleToggleDirection}
-                title="Arama yönünü değiştir (EN→TR / TR→EN)"
-                aria-label={`Arama yönü ${effectiveDirection === 'en-tr' ? 'İngilizce-Türkçe' : 'Türkçe-İngilizce'}, değiştirmek için dokunun`}
-                className={`px-2 py-1 rounded-lg border text-[11px] font-extrabold tracking-tight transition-all active:scale-95 cursor-pointer select-none whitespace-nowrap ${
-                  effectiveDirection === 'tr-en'
-                    ? 'bg-[#e0e7ff] text-[#1e1b4b] border-[#a5b4fc] hover:bg-[#c7d2fe]'
-                    : 'bg-[#e0f2fe] text-[#0f172a] border-[#7dd3fc] hover:bg-[#bae6fd]'
-                }`}
-              >
-                {effectiveDirection === 'en-tr' ? 'EN→TR' : 'TR→EN'}
-              </button>
-
-              {searchQuery && (
+            {/* Right-side Controls: When empty -> [ 🎤 | İNG/TUR ] + Green →; When typing -> Clear × + Green → */}
+            <div className="absolute right-2 inset-y-0 flex items-center gap-1.5">
+              {searchQuery.length === 0 ? (
+                <div
+                  className={`inline-flex items-center h-8 rounded-full border shrink-0 whitespace-nowrap overflow-hidden transition-colors ${
+                    isSearchListening
+                      ? 'border-[#fca5a5] bg-[#fef2f2]'
+                      : 'border-[#cbd5e1] bg-[#f8fafc]'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={handleMicButtonClick}
+                    aria-label={
+                      isSearchListening
+                        ? 'Sesli aramayı durdur'
+                        : `Sesli arama başlat (${micLang === 'tr-TR' ? 'TUR' : 'İNG'})`
+                    }
+                    title={
+                      isSearchListening
+                        ? 'Dinlemeyi durdur'
+                        : `Sesli ara (${micLang === 'tr-TR' ? 'TUR' : 'İNG'})`
+                    }
+                    className={`px-2 h-full flex items-center justify-center cursor-pointer transition-colors shrink-0 ${
+                      isSearchListening
+                        ? 'text-[#dc2626] bg-[#fee2e2] animate-pulse'
+                        : 'text-[#334155] hover:text-[#0f172a] hover:bg-[#e2e8f0]'
+                    }`}
+                  >
+                    <Mic
+                      width={15}
+                      height={15}
+                      fill="none"
+                      stroke="currentColor"
+                      className="w-[15px] h-[15px] shrink-0"
+                    />
+                  </button>
+                  <span
+                    aria-hidden="true"
+                    className={`w-px h-4 shrink-0 ${
+                      isSearchListening ? 'bg-[#fca5a5]' : 'bg-[#cbd5e1]'
+                    }`}
+                  />
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={handleToggleMicLang}
+                    aria-label={`Sesli arama dili ${micLang === 'tr-TR' ? 'Türkçe' : 'İngilizce'}, değiştirmek için dokunun`}
+                    title="Sesli arama dilini değiştir (İNG / TUR)"
+                    className="px-2 h-full flex items-center justify-center text-[11px] font-extrabold tracking-tight leading-none whitespace-nowrap select-none cursor-pointer transition-colors shrink-0 text-[#0f172a] hover:bg-[#e2e8f0]"
+                  >
+                    {micLang === 'tr-TR' ? 'TUR' : 'İNG'}
+                  </button>
+                </div>
+              ) : (
                 <button
                   type="button"
                   onClick={() => {
@@ -1747,6 +2258,35 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
               </button>
             </div>
           </div>
+
+          {/* Non-blocking 4-second voice search notice directly below the search bar */}
+          {voiceNotice && (
+            <div
+              role="status"
+              aria-live="polite"
+              className={`mt-2 px-3 py-2 rounded-xl border text-xs font-medium flex items-center justify-between gap-2 animate-in fade-in duration-150 ${
+                isDarkMode
+                  ? 'bg-[#1e293b] border-[#475569] text-[#f8fafc]'
+                  : 'bg-[#ffffff] border-[#b4c6a6] text-[#0e2f0e]'
+              }`}
+            >
+              <span className="leading-snug">{voiceNotice}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  if (voiceNoticeTimerRef.current !== null) {
+                    clearTimeout(voiceNoticeTimerRef.current);
+                    voiceNoticeTimerRef.current = null;
+                  }
+                  setVoiceNotice(null);
+                }}
+                aria-label="Bildirimi kapat"
+                className="p-0.5 rounded-md opacity-70 hover:opacity-100 cursor-pointer shrink-0"
+              >
+                <X width={14} height={14} fill="none" stroke="currentColor" className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
 
           {/* Floating Live Search Results Dropdown (overlays filters directly below search bar while typing) */}
           {isFloatingOpen &&
@@ -1938,7 +2478,7 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
                       onClick={() => setManualDirection('en-tr')}
                       className="px-3 py-2 rounded-xl text-xs font-bold border border-[#cbd5e1] dark:border-[#334155] bg-[#ffffff] dark:bg-[#1e293b] text-[#0f172a] dark:text-[#f8fafc] hover:bg-[#f1f5f9] dark:hover:bg-[#334155] transition-colors cursor-pointer"
                     >
-                      EN→TR Ara
+                      İngilizce Ara
                     </button>
                     <button
                       type="button"

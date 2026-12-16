@@ -1,6 +1,15 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { Download, Share, PlusSquare, CheckCircle2, Menu, X, Smartphone } from 'lucide-react';
+import {
+  Download,
+  CheckCircle2,
+  X,
+  Smartphone,
+  Copy,
+  Check,
+  Monitor,
+  Globe,
+} from 'lucide-react';
 import { registerBackHandler, notifyOverlayOpened } from '../utils/backButtonGuard';
 
 interface BeforeInstallPromptEvent extends Event {
@@ -12,8 +21,11 @@ interface BeforeInstallPromptEvent extends Event {
   prompt(): Promise<void>;
 }
 
-interface NavigatorWithStandalone extends Navigator {
+interface NavigatorWithExtras extends Navigator {
   standalone?: boolean;
+  userAgentData?: {
+    brands?: Array<{ brand: string; version: string }>;
+  };
 }
 
 interface WindowWithCapacitor extends Window {
@@ -26,45 +38,125 @@ interface PWAInstallButtonProps {
   compact?: boolean;
 }
 
-const isHiddenInstallEnvironment = (): boolean => {
-  if (typeof window === 'undefined') return true;
-  try {
-    const cap = (window as WindowWithCapacitor).Capacitor;
-    if (cap?.isNativePlatform?.() === true) {
-      return true;
-    }
-  } catch {
-    // ignore
-  }
+type InstallModalMode =
+  | 'already_installed'
+  | 'ios_safari'
+  | 'android_other_browser'
+  | 'android_chrome_manual'
+  | 'desktop_other'
+  | null;
+
+const isStandaloneMode = (): boolean => {
+  if (typeof window === 'undefined') return false;
   const standaloneMedia =
     typeof window.matchMedia === 'function' &&
     window.matchMedia('(display-mode: standalone)').matches;
-  const iosStandalone = (window.navigator as NavigatorWithStandalone).standalone === true;
+  const iosStandalone = (window.navigator as NavigatorWithExtras).standalone === true;
   return standaloneMedia || iosStandalone;
+};
+
+const isNativeCapacitorApp = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  try {
+    const cap = (window as WindowWithCapacitor).Capacitor;
+    return cap?.isNativePlatform?.() === true;
+  } catch {
+    return false;
+  }
+};
+
+const detectDeviceAndBrowser = () => {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') {
+    return {
+      isStandalone: false,
+      isIOS: false,
+      isAndroid: false,
+      isInAppBrowser: false,
+      isOtherAndroidBrowser: false,
+    };
+  }
+
+  const nav = navigator as NavigatorWithExtras;
+  const ua = nav.userAgent || '';
+
+  const isStandalone = isStandaloneMode();
+
+  const isIOS =
+    /iPad|iPhone|iPod/.test(ua) ||
+    (nav.platform === 'MacIntel' && nav.maxTouchPoints > 1);
+
+  const isAndroid = /Android/i.test(ua);
+
+  const isInAppBrowser =
+    /WhatsApp|Instagram|FBAN|FBAV|Line|TikTok|; wv\)/i.test(ua);
+
+  const uaBrands = nav.userAgentData?.brands;
+  const isNonChromeBrand =
+    Array.isArray(uaBrands) &&
+    uaBrands.length > 0 &&
+    !uaBrands.some((entry) => entry.brand === 'Google Chrome');
+
+  const isOtherAndroidBrowser =
+    isAndroid &&
+    (/Hola|OPR|Opera|Firefox|FxiOS|EdgA|SamsungBrowser|HuaweiBrowser|MiuiBrowser|YaBrowser|UCBrowser|DuckDuckGo/i.test(
+      ua
+    ) ||
+      isInAppBrowser ||
+      !/Chrome\//i.test(ua) ||
+      isNonChromeBrand);
+
+  return {
+    isStandalone,
+    isIOS,
+    isAndroid,
+    isInAppBrowser,
+    isOtherAndroidBrowser,
+  };
 };
 
 export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = false }) => {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
-  const [shouldHide, setShouldHide] = useState<boolean>(() => isHiddenInstallEnvironment());
-  const [showIOSGuide, setShowIOSGuide] = useState<boolean>(false);
+  const [shouldHide, setShouldHide] = useState<boolean>(
+    () => isNativeCapacitorApp() || isStandaloneMode()
+  );
+  const [modalMode, setModalMode] = useState<InstallModalMode>(null);
+  const [linkCopied, setLinkCopied] = useState<boolean>(false);
   const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
     if (typeof document === 'undefined') return false;
     return document.documentElement.classList.contains('dark');
   });
-  const showIOSGuideRef = useRef<boolean>(showIOSGuide);
+
+  const modalOpenRef = useRef<boolean>(modalMode !== null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    showIOSGuideRef.current = showIOSGuide;
-    if (showIOSGuide) {
+    const isOpen = modalMode !== null;
+    modalOpenRef.current = isOpen;
+    if (isOpen) {
       notifyOverlayOpened();
+    } else {
+      setLinkCopied(false);
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
     }
-  }, [showIOSGuide]);
+  }, [modalMode]);
 
-  // Register iOS guide modal with the single centralized back-button manager
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  // Register install guide modal with the single centralized back-button manager
   useEffect(() => {
     return registerBackHandler(() => {
-      if (showIOSGuideRef.current) {
-        setShowIOSGuide(false);
+      if (modalOpenRef.current) {
+        setModalMode(null);
         return true;
       }
       return false;
@@ -86,7 +178,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
     if (typeof window === 'undefined') return;
 
     const syncVisibility = () => {
-      setShouldHide(isHiddenInstallEnvironment());
+      setShouldHide(isNativeCapacitorApp() || isStandaloneMode());
     };
 
     syncVisibility();
@@ -98,6 +190,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
 
     const handleAppInstalled = () => {
       setDeferredPrompt(null);
+      setModalMode(null);
       setShouldHide(true);
     };
 
@@ -118,19 +211,28 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
   }, []);
 
   useEffect(() => {
-    if (!showIOSGuide) return;
+    if (!modalMode) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setShowIOSGuide(false);
+        setModalMode(null);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [showIOSGuide]);
+  }, [modalMode]);
 
   if (shouldHide) return null;
 
   const handleInstallClick = async () => {
+    const env = detectDeviceAndBrowser();
+
+    // 1. Already installed / standalone mode
+    if (env.isStandalone) {
+      setModalMode('already_installed');
+      return;
+    }
+
+    // 2. Native beforeinstallprompt available
     if (deferredPrompt) {
       try {
         await deferredPrompt.prompt();
@@ -140,12 +242,165 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
         }
         return;
       } catch {
-        // Fallback to iOS 26 Safari guide modal if native prompt fails
+        // Fall through to accurate device/browser-specific instructions
       }
     }
 
-    setShowIOSGuide(true);
+    // 3. iOS devices -> Safari guidance ONLY on iOS
+    if (env.isIOS) {
+      setModalMode('ios_safari');
+      return;
+    }
+
+    // 4. Android non-Chrome / in-app browsers -> open in Google Chrome + copy link
+    if (env.isAndroid && env.isOtherAndroidBrowser) {
+      setModalMode('android_other_browser');
+      return;
+    }
+
+    // 5. Android Chrome when native prompt has not fired yet
+    if (env.isAndroid) {
+      setModalMode('android_chrome_manual');
+      return;
+    }
+
+    // 6. Desktop / other devices
+    setModalMode('desktop_other');
   };
+
+  const handleCopyCurrentUrl = async () => {
+    if (typeof window === 'undefined') return;
+    const url = window.location.href;
+    let copied = false;
+
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      try {
+        await navigator.clipboard.writeText(url);
+        copied = true;
+      } catch {
+        copied = false;
+      }
+    }
+
+    if (!copied && typeof document !== 'undefined') {
+      try {
+        const textarea = document.createElement('textarea');
+        textarea.value = url;
+        textarea.setAttribute('readonly', '');
+        textarea.style.position = 'fixed';
+        textarea.style.top = '-9999px';
+        textarea.style.left = '-9999px';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.focus();
+        textarea.select();
+        textarea.setSelectionRange(0, url.length);
+        copied = document.execCommand('copy');
+        document.body.removeChild(textarea);
+      } catch {
+        copied = false;
+      }
+    }
+
+    if (copied) {
+      setLinkCopied(true);
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = setTimeout(() => {
+        copyTimerRef.current = null;
+        setLinkCopied(false);
+      }, 2000);
+    }
+  };
+
+  const getModalContent = () => {
+    switch (modalMode) {
+      case 'already_installed':
+        return {
+          title: 'Uygulama Zaten Kurulu',
+          body: 'Uygulama zaten ana ekranınıza eklenmiş.',
+          icon: (
+            <CheckCircle2
+              width={20}
+              height={20}
+              stroke={isDarkMode ? '#34D399' : '#2E7D32'}
+              fill="none"
+              className="w-5 h-5"
+            />
+          ),
+          showCopyButton: false,
+          closeLabel: 'Tamam',
+        };
+      case 'ios_safari':
+        return {
+          title: "iPhone / iPad'e Yükle",
+          body: "iPhone/iPad'de yüklemek için bağlantıyı Safari ile açın, alt kısımdaki Paylaş → Ana Ekrana Ekle adımlarını izleyin.",
+          icon: (
+            <Smartphone
+              width={20}
+              height={20}
+              stroke={isDarkMode ? '#34D399' : '#2E7D32'}
+              fill="none"
+              className="w-5 h-5"
+            />
+          ),
+          showCopyButton: false,
+          closeLabel: 'Tamam',
+        };
+      case 'android_other_browser':
+        return {
+          title: "Google Chrome'da Açın",
+          body: 'Şu an farklı bir tarayıcıdasınız. Uygulamayı telefonunuza sorunsuz yüklemek için bu bağlantıyı Google Chrome tarayıcısında açın.',
+          icon: (
+            <Globe
+              width={20}
+              height={20}
+              stroke={isDarkMode ? '#34D399' : '#2E7D32'}
+              fill="none"
+              className="w-5 h-5"
+            />
+          ),
+          showCopyButton: true,
+          closeLabel: 'Kapat',
+        };
+      case 'android_chrome_manual':
+        return {
+          title: 'Ana Ekrana Ekle',
+          body: 'Yüklemek için sağ üstteki üç nokta (⋮) menüsüne dokunup Uygulamayı yükle veya Ana ekrana ekle seçeneğini seçin.',
+          icon: (
+            <Smartphone
+              width={20}
+              height={20}
+              stroke={isDarkMode ? '#34D399' : '#2E7D32'}
+              fill="none"
+              className="w-5 h-5"
+            />
+          ),
+          showCopyButton: false,
+          closeLabel: 'Tamam',
+        };
+      case 'desktop_other':
+      default:
+        return {
+          title: 'Uygulamayı Yükle',
+          body: "Yüklemek için tarayıcınızın adres çubuğundaki yükle simgesini veya Google Chrome'u kullanın.",
+          icon: (
+            <Monitor
+              width={20}
+              height={20}
+              stroke={isDarkMode ? '#34D399' : '#2E7D32'}
+              fill="none"
+              className="w-5 h-5"
+            />
+          ),
+          showCopyButton: false,
+          closeLabel: 'Tamam',
+        };
+    }
+  };
+
+  const modalContent = modalMode ? getModalContent() : null;
 
   return (
     <>
@@ -171,15 +426,16 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
         <span className={compact ? 'hidden sm:inline' : 'inline'}>İndir</span>
       </button>
 
-      {showIOSGuide &&
+      {modalMode &&
+        modalContent &&
         typeof document !== 'undefined' &&
         createPortal(
           <div
             role="dialog"
             aria-modal="true"
-            aria-labelledby="ios-install-title"
+            aria-labelledby="pwa-install-modal-title"
             className="preplingo-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4"
-            onClick={() => setShowIOSGuide(false)}
+            onClick={() => setModalMode(null)}
           >
             <div
               style={{
@@ -192,7 +448,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
             >
               <button
                 type="button"
-                onClick={() => setShowIOSGuide(false)}
+                onClick={() => setModalMode(null)}
                 className={`absolute top-3 right-3 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl transition-colors cursor-pointer ${
                   isDarkMode
                     ? 'text-[#cbd5e1] hover:text-[#ffffff] hover:bg-[#334155]'
@@ -212,153 +468,94 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
                   }}
                   className="w-10 h-10 rounded-2xl border flex items-center justify-center shrink-0"
                 >
-                  <Smartphone
-                    width={20}
-                    height={20}
-                    stroke={isDarkMode ? '#34D399' : '#2E7D32'}
-                    fill="none"
-                    className="w-5 h-5"
-                  />
+                  {modalContent.icon}
                 </div>
-                <div>
-                  <h3
-                    id="ios-install-title"
-                    className={`font-bold font-['Outfit'] text-sm sm:text-base leading-snug ${
-                      isDarkMode ? 'text-[#f8fafc]' : 'text-[#0e2f0e]'
-                    }`}
-                  >
-                    iPhone / iPad Ana Ekrana Ekleme (iOS 26)
-                  </h3>
-                  <p
-                    className={`text-xs mt-0.5 ${
-                      isDarkMode ? 'text-[#94a3b8]' : 'text-[#2d4a2d]'
-                    }`}
-                  >
-                    Safari üzerinden tam ekran ve çevrimdışı kurulum
-                  </p>
-                </div>
+                <h3
+                  id="pwa-install-modal-title"
+                  className={`font-bold font-['Outfit'] text-sm sm:text-base leading-snug ${
+                    isDarkMode ? 'text-[#f8fafc]' : 'text-[#0e2f0e]'
+                  }`}
+                >
+                  {modalContent.title}
+                </h3>
               </div>
 
-              <ol className="space-y-2.5 text-xs sm:text-sm leading-relaxed">
-                <li
-                  style={{
-                    backgroundColor: isDarkMode ? '#0F172A' : '#F3F9EF',
-                    borderColor: isDarkMode ? '#334155' : '#B4C6A6',
-                  }}
-                  className="flex items-start gap-3 p-3.5 rounded-2xl border"
-                >
-                  <div
-                    style={{
-                      backgroundColor: isDarkMode ? '#1E293B' : '#FFFFFF',
-                      borderColor: isDarkMode ? '#475569' : '#81C784',
-                    }}
-                    className="w-7 h-7 rounded-xl border flex items-center justify-center shrink-0 mt-0.5"
-                  >
-                    <Menu
-                      width={15}
-                      height={15}
-                      stroke={isDarkMode ? '#34D399' : '#2E7D32'}
-                      fill="none"
-                      className="w-4 h-4"
-                    />
-                  </div>
-                  <span className={isDarkMode ? 'text-[#cbd5e1]' : 'text-[#2d4a2d]'}>
-                    <strong className={isDarkMode ? 'text-[#f8fafc]' : 'text-[#0e2f0e]'}>
-                      Adım 1:{' '}
-                    </strong>
-                    Safari ekranının alt sol köşesindeki üç çizgili/noktalı{' '}
-                    <strong className={isDarkMode ? 'text-[#f8fafc]' : 'text-[#0e2f0e]'}>
-                      &ldquo;Sayfa Menüsü&rdquo;
-                    </strong>{' '}
-                    simgesine dokunun.
-                  </span>
-                </li>
-
-                <li
-                  style={{
-                    backgroundColor: isDarkMode ? '#0F172A' : '#F3F9EF',
-                    borderColor: isDarkMode ? '#334155' : '#B4C6A6',
-                  }}
-                  className="flex items-start gap-3 p-3.5 rounded-2xl border"
-                >
-                  <div
-                    style={{
-                      backgroundColor: isDarkMode ? '#1E293B' : '#FFFFFF',
-                      borderColor: isDarkMode ? '#475569' : '#81C784',
-                    }}
-                    className="w-7 h-7 rounded-xl border flex items-center justify-center shrink-0 mt-0.5"
-                  >
-                    <Share
-                      width={15}
-                      height={15}
-                      stroke={isDarkMode ? '#60A5FA' : '#2E7D32'}
-                      fill="none"
-                      className="w-4 h-4"
-                    />
-                  </div>
-                  <span className={isDarkMode ? 'text-[#cbd5e1]' : 'text-[#2d4a2d]'}>
-                    <strong className={isDarkMode ? 'text-[#f8fafc]' : 'text-[#0e2f0e]'}>
-                      Adım 2:{' '}
-                    </strong>
-                    Açılan menüden{' '}
-                    <strong className={isDarkMode ? 'text-[#f8fafc]' : 'text-[#0e2f0e]'}>
-                      &ldquo;Paylaş&rdquo;
-                    </strong>{' '}
-                    seçeneğine dokunun, ardından listeyi yukarı kaydırıp{' '}
-                    <strong className={isDarkMode ? 'text-[#f8fafc]' : 'text-[#0e2f0e]'}>
-                      &ldquo;Ana Ekrana Ekle&rdquo;
-                    </strong>{' '}
-                    butonuna basın.
-                  </span>
-                </li>
-
-                <li
-                  style={{
-                    backgroundColor: isDarkMode ? '#0F172A' : '#F3F9EF',
-                    borderColor: isDarkMode ? '#334155' : '#B4C6A6',
-                  }}
-                  className="flex items-start gap-3 p-3.5 rounded-2xl border"
-                >
-                  <div
-                    style={{
-                      backgroundColor: isDarkMode ? '#1E293B' : '#FFFFFF',
-                      borderColor: isDarkMode ? '#475569' : '#81C784',
-                    }}
-                    className="w-7 h-7 rounded-xl border flex items-center justify-center shrink-0 mt-0.5"
-                  >
-                    <PlusSquare
-                      width={15}
-                      height={15}
-                      stroke={isDarkMode ? '#34D399' : '#2E7D32'}
-                      fill="none"
-                      className="w-4 h-4"
-                    />
-                  </div>
-                  <span className={isDarkMode ? 'text-[#cbd5e1]' : 'text-[#2d4a2d]'}>
-                    <strong className={isDarkMode ? 'text-[#f8fafc]' : 'text-[#0e2f0e]'}>
-                      Adım 3:{' '}
-                    </strong>
-                    Sağ üstteki{' '}
-                    <strong className={isDarkMode ? 'text-[#f8fafc]' : 'text-[#0e2f0e]'}>
-                      &ldquo;Ekle&rdquo;
-                    </strong>{' '}
-                    onayına dokunarak PrepLingo&apos;yu tam ekran ve çevrimdışı uygulama olarak kullanın.
-                  </span>
-                </li>
-              </ol>
-
-              <button
-                type="button"
-                onClick={() => setShowIOSGuide(false)}
+              <div
                 style={{
-                  backgroundColor: isDarkMode ? '#4F46E5' : '#388E3C',
-                  color: '#FFFFFF',
+                  backgroundColor: isDarkMode ? '#0F172A' : '#F3F9EF',
+                  borderColor: isDarkMode ? '#334155' : '#B4C6A6',
                 }}
-                className="legacy-btn-green w-full min-h-[44px] py-2.5 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition-all cursor-pointer active:scale-[0.99]"
+                className="p-4 rounded-2xl border"
               >
-                <CheckCircle2 width={16} height={16} stroke="#FFFFFF" fill="none" className="w-4 h-4" />
-                <span>Anladım</span>
-              </button>
+                <p
+                  className={`text-xs sm:text-sm leading-relaxed ${
+                    isDarkMode ? 'text-[#cbd5e1]' : 'text-[#2d4a2d]'
+                  }`}
+                >
+                  {modalContent.body}
+                </p>
+              </div>
+
+              <div className="flex flex-col gap-2">
+                {modalContent.showCopyButton && (
+                  <button
+                    type="button"
+                    onClick={handleCopyCurrentUrl}
+                    style={{
+                      backgroundColor: linkCopied
+                        ? '#15803d'
+                        : isDarkMode
+                        ? '#059669'
+                        : '#16a34a',
+                      color: '#FFFFFF',
+                    }}
+                    className="legacy-btn-green w-full min-h-[44px] py-2.5 px-4 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition-all cursor-pointer active:scale-[0.99]"
+                  >
+                    {linkCopied ? (
+                      <>
+                        <Check width={16} height={16} stroke="#FFFFFF" fill="none" className="w-4 h-4 shrink-0" />
+                        <span>Kopyalandı! Chrome&apos;a yapıştırın</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy width={16} height={16} stroke="#FFFFFF" fill="none" className="w-4 h-4 shrink-0" />
+                        <span>Bağlantıyı Kopyala</span>
+                      </>
+                    )}
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setModalMode(null)}
+                  style={
+                    modalContent.showCopyButton
+                      ? {
+                          backgroundColor: isDarkMode ? '#0F172A' : '#F1F5F9',
+                          color: isDarkMode ? '#E2E8F0' : '#0F172A',
+                          borderColor: isDarkMode ? '#334155' : '#CBD5E1',
+                        }
+                      : {
+                          backgroundColor: isDarkMode ? '#4F46E5' : '#388E3C',
+                          color: '#FFFFFF',
+                        }
+                  }
+                  className={`${
+                    modalContent.showCopyButton ? 'border' : 'legacy-btn-green'
+                  } w-full min-h-[44px] py-2.5 px-4 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition-all cursor-pointer active:scale-[0.99]`}
+                >
+                  {!modalContent.showCopyButton && (
+                    <CheckCircle2
+                      width={16}
+                      height={16}
+                      stroke="#FFFFFF"
+                      fill="none"
+                      className="w-4 h-4 shrink-0"
+                    />
+                  )}
+                  <span>{modalContent.closeLabel}</span>
+                </button>
+              </div>
             </div>
           </div>,
           document.body
