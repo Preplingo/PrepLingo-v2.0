@@ -32,7 +32,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({ activeTab, onTabChange, fa
   return (
     <nav
       aria-label="Alt Menü Gezintisi"
-      className="fixed bottom-0 left-0 right-0 z-40 bg-[#FFFFFF] dark:bg-[#1E293B] border-t border-[#B4C6A6] dark:border-[#334155] transition-colors"
+      className="preplingo-bottom-nav fixed bottom-0 left-0 right-0 z-[2147483647] bg-[#FFFFFF] dark:bg-[#1E293B] border-t border-[#B4C6A6] dark:border-[#334155] transition-colors"
     >
       <div className="max-w-md sm:max-w-xl mx-auto px-1.5 sm:px-2 h-16 flex items-center justify-between gap-0.5 sm:gap-1">
         {tabs.map((tab) => {
