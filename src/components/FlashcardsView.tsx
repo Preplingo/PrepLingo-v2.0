@@ -17,6 +17,7 @@ import { WordEntry, CefrFilter, WordStatus } from '../types';
 import { speakText } from '../utils/textToSpeech';
 import { getCefrBadgeClass, getPosBadgeClass, getPosTurkishLabel } from '../utils/themeBadges';
 import { VerbConjugationBadge } from '../utils/verbConjugation';
+import { FavoriteHeartButton } from './FavoriteHeartButton';
 import confetti from 'canvas-confetti';
 
 interface FlashcardsViewProps {
@@ -378,28 +379,10 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
                           ? 'Çevrimiçi Sözlük'
                           : currentWord.cefrLevel}
                     </span>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onToggleFavorite(currentWord.id);
-                      }}
-                      className={`p-2 rounded-xl border transition-all active:scale-110 cursor-pointer ${
-                        currentWord.isFavorite
-                          ? 'bg-[#fff1f2] dark:bg-[#4c0519] border-[#fecdd3] dark:border-[#9f1239] text-[#e11d48] dark:text-[#fb7185]'
-                          : 'border-transparent text-[#64748B] dark:text-[#94A3B8] hover:text-[#e11d48] hover:bg-[#fff1f2] dark:hover:bg-[#4c0519]/40'
-                      }`}
-                      title={currentWord.isFavorite ? 'Defterimden Çıkar' : 'Deftere Ekle'}
-                      aria-label={currentWord.isFavorite ? 'Defterimden Çıkar' : 'Deftere Ekle'}
-                    >
-                      <Heart
-                        width={20}
-                        height={20}
-                        fill={currentWord.isFavorite ? '#e11d48' : 'none'}
-                        stroke={currentWord.isFavorite ? '#e11d48' : '#64748B'}
-                        className={`w-5 h-5 transition-colors ${currentWord.isFavorite ? '' : 'dark:stroke-current'}`}
-                      />
-                    </button>
+                    <FavoriteHeartButton
+                      isFavorite={Boolean(currentWord.isFavorite)}
+                      onToggle={() => onToggleFavorite(currentWord.id)}
+                    />
                   </div>
 
                   {/* Center: Word, Audio, Type */}
@@ -452,28 +435,10 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
                     <span className="font-bold uppercase tracking-wider">
                       {currentWord.word} · {currentWord.offlinePosLabel || getPosTurkishLabel(currentWord.partOfSpeech)}
                     </span>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onToggleFavorite(currentWord.id);
-                      }}
-                      className={`p-1.5 rounded-lg border transition-all active:scale-110 cursor-pointer ${
-                        currentWord.isFavorite
-                          ? 'bg-[#fff1f2] dark:bg-[#4c0519] border-[#fecdd3] dark:border-[#9f1239] text-[#e11d48] dark:text-[#fb7185]'
-                          : 'border-transparent text-[#64748B] dark:text-[#94A3B8] hover:text-[#e11d48]'
-                      }`}
-                      title={currentWord.isFavorite ? 'Defterimden Çıkar' : 'Deftere Ekle'}
-                      aria-label={currentWord.isFavorite ? 'Defterimden Çıkar' : 'Deftere Ekle'}
-                    >
-                      <Heart
-                        width={16}
-                        height={16}
-                        fill={currentWord.isFavorite ? '#e11d48' : 'none'}
-                        stroke={currentWord.isFavorite ? '#e11d48' : '#64748B'}
-                        className={`w-4 h-4 transition-colors ${currentWord.isFavorite ? '' : 'dark:stroke-current'}`}
-                      />
-                    </button>
+                    <FavoriteHeartButton
+                      isFavorite={Boolean(currentWord.isFavorite)}
+                      onToggle={() => onToggleFavorite(currentWord.id)}
+                    />
                   </div>
 
                   {/* Center: Meaning & Examples */}

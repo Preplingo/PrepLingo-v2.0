@@ -885,16 +885,57 @@ export default function App() {
     }
   }, [activeTab, isAboutOpen, isAddWordOpen, isDiscoverOpen, clearExitToast, pushHistoryGuard]);
 
+  const [favoriteToast, setFavoriteToast] = useState<string | null>(null);
+  const favoriteToastTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (favoriteToastTimerRef.current !== null) {
+        window.clearTimeout(favoriteToastTimerRef.current);
+        favoriteToastTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const showFavoriteToast = useCallback((message: string) => {
+    if (favoriteToastTimerRef.current !== null) {
+      window.clearTimeout(favoriteToastTimerRef.current);
+      favoriteToastTimerRef.current = null;
+    }
+    setFavoriteToast(message);
+    favoriteToastTimerRef.current = window.setTimeout(() => {
+      favoriteToastTimerRef.current = null;
+      setFavoriteToast(null);
+    }, 1000);
+  }, []);
+
   // Sync favorites to localStorage with O(1) set operations & full offline/online dictionary persistence
   const handleToggleFavorite = (id: string, fallbackEntry?: WordEntry) => {
+    const normalizedFallbackWord = fallbackEntry?.word?.trim().toLowerCase() || '';
+    const isFallbackExternal = Boolean(
+      fallbackEntry?.isOfflineDict ||
+      fallbackEntry?.isOnlineDict ||
+      id.startsWith('offline_') ||
+      id.startsWith('online_')
+    );
+    const currentMatch = words.find((w) => {
+      if (w.id === id) return true;
+      if (
+        isFallbackExternal &&
+        normalizedFallbackWord &&
+        (w.isOfflineDict || w.isOnlineDict || w.id.startsWith('offline_') || w.id.startsWith('online_')) &&
+        w.word.trim().toLowerCase() === normalizedFallbackWord
+      ) {
+        return true;
+      }
+      return false;
+    });
+    const wasFavorite = Boolean(currentMatch?.isFavorite);
+    showFavoriteToast(
+      wasFavorite ? 'Kelime defterimden çıkarıldı' : 'Defterime eklendi'
+    );
+
     setWords((prev) => {
-      const normalizedFallbackWord = fallbackEntry?.word?.trim().toLowerCase() || '';
-      const isFallbackExternal = Boolean(
-        fallbackEntry?.isOfflineDict ||
-        fallbackEntry?.isOnlineDict ||
-        id.startsWith('offline_') ||
-        id.startsWith('online_')
-      );
 
       // Locate existing entry by exact id, or for external offline/online entries also by word match
       const existingIndex = prev.findIndex((w) => {
@@ -1157,18 +1198,11 @@ export default function App() {
     });
   };
 
-  // Add discovered word to Defterim without duplicates, show brief toast, and close modal
+  // Add discovered word to Defterim without duplicates, show 1s toast, and close modal
   const handleDiscoverAddToNotebook = (entry: WordEntry) => {
     handleAddWordsToFavorites([entry.id], [entry]);
     setIsDiscoverOpen(false);
-    setDiscoverToast("Defterim'e eklendi");
-    if (discoverToastTimerRef.current !== null) {
-      window.clearTimeout(discoverToastTimerRef.current);
-    }
-    discoverToastTimerRef.current = window.setTimeout(() => {
-      discoverToastTimerRef.current = null;
-      setDiscoverToast(null);
-    }, 2200);
+    showFavoriteToast('Defterime eklendi');
   };
 
   // Update status: 'ogrenildi' (Mastered) vs 'calisiliyor' (Learning) with lightweight key-value map
@@ -1404,6 +1438,7 @@ export default function App() {
               setActiveTab('flashcards');
             }}
             onAddWordsToFavorites={handleAddWordsToFavorites}
+            onToggleFavorite={handleToggleFavorite}
             onActiveGameChange={handleMatchGameActiveChange}
           />
         )}
@@ -1459,8 +1494,34 @@ export default function App() {
         onClose={() => setIsDiscoverOpen(false)}
       />
 
+      {/* 1-second bottom-center Defterim toggle Toast Notification */}
+      {favoriteToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          style={{
+            position: 'fixed',
+            bottom: '88px',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 999998,
+          }}
+          className="px-4 pointer-events-none"
+        >
+          <div
+            className={`px-4 py-2 rounded-xl shadow-lg border text-xs sm:text-sm font-semibold whitespace-nowrap animate-in fade-in slide-in-from-bottom-2 duration-150 ${
+              darkMode
+                ? 'bg-[#f8fafc] text-[#0f172a] border-[#cbd5e1]'
+                : 'bg-[#0f172a] text-[#ffffff] border-[#1e293b]'
+            }`}
+          >
+            {favoriteToast}
+          </div>
+        </div>
+      )}
+
       {/* Brief "Defterim'e eklendi" Toast Notification */}
-      {discoverToast && (
+      {discoverToast && !favoriteToast && (
         <div
           role="status"
           aria-live="polite"

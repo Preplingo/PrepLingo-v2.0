@@ -2,8 +2,6 @@ import React, { useEffect, useState } from 'react';
 import {
   X,
   Volume2,
-  Plus,
-  Check,
   Globe,
   BookOpen,
   Sparkles,
@@ -15,6 +13,7 @@ import { WordEntry, WordStatus } from '../types';
 import { speakText } from '../utils/textToSpeech';
 import { getCefrBadgeClass, getPosBadgeClass, getPosTurkishLabel } from '../utils/themeBadges';
 import { VerbConjugationBadge } from '../utils/verbConjugation';
+import { FavoriteHeartButton } from './FavoriteHeartButton';
 
 const extractBulletItems = (text: string): string[] | null => {
   if (!text || !text.includes('•')) return null;
@@ -332,33 +331,11 @@ export const DictionaryWordDetailModal: React.FC<DictionaryWordDetailModalProps>
               )}
             </div>
 
-            {/* + Deftere Ekle / Defterde Action Button */}
-            <button
-              type="button"
-              onClick={() => onToggleFavorite(word.id, word)}
-              className={`inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-xl border text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 transition-all active:scale-95 cursor-pointer ${
-                word.isFavorite
-                  ? isDarkMode
-                    ? 'bg-[#064e3b] text-[#6ee7b7] border-[#34d399]'
-                    : 'bg-[#dcfce7] text-[#166534] border-[#86efac]'
-                  : isDarkMode
-                  ? 'bg-[#047857] hover:bg-[#059669] text-[#ffffff] border-[#34d399] shadow-xs'
-                  : 'bg-[#16a34a] hover:bg-[#15803d] text-[#ffffff] border-[#16a34a] shadow-xs'
-              }`}
-              title={word.isFavorite ? 'Defterimden Çıkar' : 'Deftere Ekle'}
-            >
-              {word.isFavorite ? (
-                <>
-                  <Check width={15} height={15} fill="none" stroke="currentColor" className="w-4 h-4" />
-                  <span>Defterde</span>
-                </>
-              ) : (
-                <>
-                  <Plus width={15} height={15} fill="none" stroke="currentColor" className="w-4 h-4" />
-                  <span>Deftere Ekle</span>
-                </>
-              )}
-            </button>
+            {/* Favorite Heart Toggle Button */}
+            <FavoriteHeartButton
+              isFavorite={Boolean(word.isFavorite)}
+              onToggle={() => onToggleFavorite(word.id, word)}
+            />
           </div>
 
           {/* Turkish Meanings Box */}

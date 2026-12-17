@@ -15,6 +15,7 @@ interface GamesViewProps {
   onNavigateToDictionary?: () => void;
   onNavigateToFlashcards?: () => void;
   onAddWordsToFavorites?: (wordIds: string[], fallbackEntries?: WordEntry[]) => void;
+  onToggleFavorite?: (id: string, fallbackEntry?: WordEntry) => void;
   onActiveGameChange?: (isActive: boolean) => void;
 }
 
@@ -29,6 +30,7 @@ export const GamesView: React.FC<GamesViewProps> = ({
   onNavigateToDictionary,
   onNavigateToFlashcards,
   onAddWordsToFavorites,
+  onToggleFavorite,
   onActiveGameChange,
 }) => {
   const [gameMode, setGameMode] = useState<GameMode>(initialWordId ? 'speaking-check' : 'speed-match');
@@ -90,6 +92,7 @@ export const GamesView: React.FC<GamesViewProps> = ({
           onNavigateToDictionary={onNavigateToDictionary}
           onNavigateToFlashcards={onNavigateToFlashcards}
           onAddWordsToFavorites={onAddWordsToFavorites}
+          onToggleFavorite={onToggleFavorite}
           onActiveGameChange={onActiveGameChange}
         />
       ) : (

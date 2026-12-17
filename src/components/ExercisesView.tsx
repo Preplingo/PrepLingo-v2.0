@@ -37,6 +37,7 @@ import {
   getPosTurkishName,
 } from '../data/exerciseGenerator';
 import { speakText } from '../utils/textToSpeech';
+import { FavoriteHeartButton } from './FavoriteHeartButton';
 
 interface ExercisesViewProps {
   words: WordEntry[];
@@ -569,100 +570,29 @@ export const ExercisesView: React.FC<ExercisesViewProps> = ({
   const renderSynonymAddButton = (word: WordEntry) => {
     const normalizedKey = word.word.toLowerCase().trim();
     const displayWord = formatWordLabel(word.word);
-    const isJustAdded = Boolean(synJustAddedKeys[normalizedKey]);
-    const isAlreadySaved = favoriteIdSet.has(word.id) || favoriteWordKeySet.has(normalizedKey);
-    const isHeartFilled = isJustAdded || isAlreadySaved;
+    const isSaved = favoriteIdSet.has(word.id) || favoriteWordKeySet.has(normalizedKey);
 
     return (
-      <button
-        type="button"
-        disabled={isJustAdded}
-        aria-disabled={isJustAdded}
-        onClick={(e) => {
-          e.stopPropagation();
-          handleAddSynonymWordToNotebook(word);
-        }}
-        className={`min-h-[40px] px-3.5 py-2 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap ${
-          isJustAdded
-            ? 'bg-[#dcfce7] dark:bg-[#064e3b] border-[#16a34a] dark:border-[#10b981] text-[#15803d] dark:text-[#6ee7b7] cursor-default'
-            : isAlreadySaved
-            ? 'bg-[#fff1f2] dark:bg-[#4c0519] border-[#fecdd3] dark:border-[#9f1239] text-[#be123c] dark:text-[#fda4af] hover:border-[#e11d48] cursor-pointer active:scale-95'
-            : 'bg-[#ffffff] dark:bg-[#0f172a] border-[#cbd5e1] dark:border-[#475569] text-[#0f172a] dark:text-[#f8fafc] hover:border-[#fb7185] cursor-pointer active:scale-95'
-        }`}
-        title={
-          isJustAdded
-            ? `"${displayWord}" Defterime eklendi`
-            : isAlreadySaved
-            ? `"${displayWord}" kelimesi zaten defterinizde mevcuttur`
-            : `"${displayWord}" (${word.trMeaning}) kelimesini Deftere Ekle`
-        }
-      >
-        <Heart
-          width={15}
-          height={15}
-          fill={isHeartFilled ? '#e11d48' : 'none'}
-          stroke={isHeartFilled ? '#e11d48' : '#64748B'}
-          className={`w-4 h-4 shrink-0 ${isHeartFilled ? '' : 'dark:stroke-current'}`}
+      <div className="inline-flex items-center gap-1 pl-3 pr-0.5 rounded-xl border border-[#cbd5e1] dark:border-[#475569] bg-[#ffffff] dark:bg-[#0f172a]">
+        <span className="text-xs font-semibold text-[#0f172a] dark:text-[#f8fafc] whitespace-nowrap">
+          {displayWord}
+        </span>
+        <FavoriteHeartButton
+          isFavorite={isSaved}
+          onToggle={() => onToggleFavorite(word.id, word)}
         />
-        <span>{isJustAdded ? 'Eklendi ✓' : `"${displayWord}" Ekle`}</span>
-      </button>
+      </div>
     );
   };
 
-  // Helper: inline one-click Defterime Ekle button
-  const renderNotebookToggle = (word: WordEntry, compact = false) => {
+  // Helper: inline one-click Defterim heart toggle button
+  const renderNotebookToggle = (word: WordEntry, _compact = false) => {
     const isSaved = favoriteIdSet.has(word.id);
-    if (compact) {
-      return (
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onToggleFavorite(word.id, word);
-          }}
-          className={`min-h-[34px] min-w-[34px] px-2 py-1 rounded-lg border text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition-all cursor-pointer shrink-0 ${
-            isSaved
-              ? 'bg-[#fff1f2] dark:bg-[#4c0519] border-[#fecdd3] dark:border-[#9f1239] text-[#be123c] dark:text-[#fda4af]'
-              : 'bg-[#f8fafc] dark:bg-[#0f172a] border-[#e2e8f0] dark:border-[#334155] text-[#475569] dark:text-[#cbd5e1] hover:border-[#fb7185]'
-          }`}
-          title={isSaved ? 'Defterimden Çıkar' : `"${word.word}" kelimesini Deftere Ekle`}
-          aria-label={isSaved ? `${word.word} defterimden çıkar` : `${word.word} deftere ekle`}
-        >
-          <Heart
-            width={13}
-            height={13}
-            fill={isSaved ? '#e11d48' : 'none'}
-            stroke={isSaved ? '#e11d48' : '#64748b'}
-            className={`w-3.5 h-3.5 shrink-0 ${isSaved ? '' : 'dark:stroke-current'}`}
-          />
-          <span className="hidden sm:inline whitespace-nowrap">{isSaved ? 'Defterimde' : 'Ekle'}</span>
-        </button>
-      );
-    }
-
     return (
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          onToggleFavorite(word.id, word);
-        }}
-        className={`min-h-[40px] px-3.5 py-2 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap active:scale-95 ${
-          isSaved
-            ? 'bg-[#fff1f2] dark:bg-[#4c0519] border-[#fecdd3] dark:border-[#9f1239] text-[#be123c] dark:text-[#fda4af]'
-            : 'bg-[#ffffff] dark:bg-[#0f172a] border-[#cbd5e1] dark:border-[#475569] text-[#0f172a] dark:text-[#f8fafc] hover:border-[#fb7185]'
-        }`}
-        title={isSaved ? 'Defterimden Çıkar' : 'Deftere Ekle'}
-      >
-        <Heart
-          width={15}
-          height={15}
-          fill={isSaved ? '#e11d48' : 'none'}
-          stroke={isSaved ? '#e11d48' : '#64748B'}
-          className={`w-4 h-4 shrink-0 ${isSaved ? '' : 'dark:stroke-current'}`}
-        />
-        <span>{isSaved ? 'Defterimde' : 'Deftere Ekle'}</span>
-      </button>
+      <FavoriteHeartButton
+        isFavorite={isSaved}
+        onToggle={() => onToggleFavorite(word.id, word)}
+      />
     );
   };
 

@@ -2,7 +2,6 @@ import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
   Search,
   X,
-  Heart,
   Sparkles,
   BookOpen,
   CheckCircle2,
@@ -13,8 +12,6 @@ import {
   Loader2,
   WifiOff,
   Volume2,
-  Plus,
-  Check,
   Mic
 } from 'lucide-react';
 import { WordEntry, CefrFilter, PosFilter, WordStatus, PartOfSpeech, CefrLevel } from '../types';
@@ -49,6 +46,7 @@ import {
 } from '../utils/dictionarySearchEngine';
 import { DailyDiscoveryCards } from './DailyDiscoveryCards';
 import { DictionaryWordDetailModal } from './DictionaryWordDetailModal';
+import { FavoriteHeartButton } from './FavoriteHeartButton';
 
 // Isolated SpeechRecognition types strictly for DictionaryView voice search (never shared with SpeakingPractice)
 type SearchVoiceLang = 'en-US' | 'tr-TR';
@@ -2114,16 +2112,6 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
                   >
                     {primaryPosTag}
                   </span>
-                  {item.isFavorite && (
-                    <Heart
-                      width={13}
-                      height={13}
-                      fill="#e11d48"
-                      stroke="#e11d48"
-                      className="w-3.5 h-3.5 shrink-0"
-                      aria-label="Defterde"
-                    />
-                  )}
                 </div>
                 <p
                   className={`text-xs sm:text-sm font-medium leading-snug break-words ${
@@ -2134,35 +2122,10 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
                 </p>
               </div>
 
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onToggleFavorite(item.id, item);
-                }}
-                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold whitespace-nowrap shrink-0 transition-all active:scale-95 cursor-pointer ${
-                  item.isFavorite
-                    ? isDarkMode
-                      ? 'bg-[#064e3b] text-[#6ee7b7] border-[#34d399]'
-                      : 'bg-[#dcfce7] text-[#166534] border-[#86efac]'
-                    : isDarkMode
-                    ? 'bg-[#047857] hover:bg-[#059669] text-[#ffffff] border-[#34d399]'
-                    : 'bg-[#16a34a] hover:bg-[#15803d] text-[#ffffff] border-[#16a34a]'
-                }`}
-                title={item.isFavorite ? 'Defterimden Çıkar' : 'Deftere Ekle'}
-              >
-                {item.isFavorite ? (
-                  <>
-                    <Check width={12} height={12} fill="none" stroke="currentColor" className="w-3 h-3" />
-                    <span>Defterde</span>
-                  </>
-                ) : (
-                  <>
-                    <Plus width={12} height={12} fill="none" stroke="currentColor" className="w-3 h-3" />
-                    <span>Deftere Ekle</span>
-                  </>
-                )}
-              </button>
+              <FavoriteHeartButton
+                isFavorite={Boolean(item.isFavorite)}
+                onToggle={() => onToggleFavorite(item.id, item)}
+              />
             </div>
             {rowIdx === 0 && shouldShowHomographBanner && renderHomographPromptBanner(true)}
           </React.Fragment>
@@ -2504,36 +2467,11 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
                 )}
               </div>
 
-              {/* + Deftere Ekle / Defterde Button */}
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onToggleFavorite(item.id, item);
-                }}
-                className={`inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl border text-xs font-bold whitespace-nowrap shrink-0 transition-all active:scale-95 cursor-pointer ${
-                  item.isFavorite
-                    ? isDarkMode
-                      ? 'bg-[#064e3b] text-[#6ee7b7] border-[#34d399]'
-                      : 'bg-[#dcfce7] text-[#166534] border-[#86efac]'
-                    : isDarkMode
-                    ? 'bg-[#047857] hover:bg-[#059669] text-[#ffffff] border-[#34d399] shadow-xs'
-                    : 'bg-[#16a34a] hover:bg-[#15803d] text-[#ffffff] border-[#16a34a] shadow-xs'
-                }`}
-                title={item.isFavorite ? 'Defterimden Çıkar' : 'Deftere Ekle'}
-              >
-                {item.isFavorite ? (
-                  <>
-                    <Check width={14} height={14} fill="none" stroke="currentColor" className="w-3.5 h-3.5" />
-                    <span>Defterde</span>
-                  </>
-                ) : (
-                  <>
-                    <Plus width={14} height={14} fill="none" stroke="currentColor" className="w-3.5 h-3.5" />
-                    <span>Deftere Ekle</span>
-                  </>
-                )}
-              </button>
+              {/* Favorite Heart Toggle Button */}
+              <FavoriteHeartButton
+                isFavorite={Boolean(item.isFavorite)}
+                onToggle={() => onToggleFavorite(item.id, item)}
+              />
             </div>
 
             {/* Turkish Meaning */}
@@ -2757,9 +2695,6 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
               const isActiveRow = activeRowIndex === rowIdx;
               const displayedWords = group.words.slice(0, 16);
               const primaryWord = displayedWords[0];
-              const primarySpeakId = primaryWord
-                ? `t2-tr-${isFloating ? 'fl-' : ''}${group.key}-${primaryWord.id}`
-                : '';
 
               return (
                 <div
@@ -2814,11 +2749,11 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
                     </span>
                   </div>
 
-                  {/* Right Column (50%): Deduplicated English Equivalents inline separated by commas (max 16) */}
+                  {/* Right Column (50%): Deduplicated English Equivalents inline separated by commas (max 16, no row speaker) */}
                   <div
-                    className={`pl-3 sm:pl-4 pr-2.5 sm:pr-3.5 ${
+                    className={`px-3 sm:px-4 ${
                       isFloating ? 'py-2.5' : 'py-3'
-                    } text-left min-w-0 flex items-center justify-between gap-2`}
+                    } text-left min-w-0 flex items-center`}
                   >
                     <div
                       className={`text-sm sm:text-[15px] leading-snug break-words min-w-0 flex-1 ${
@@ -2858,29 +2793,6 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
                         </React.Fragment>
                       ))}
                     </div>
-
-                    {primaryWord && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleSpeakCardText(primaryWord.word, primarySpeakId);
-                        }}
-                        aria-label={`İngilizce telaffuz: ${primaryWord.word}`}
-                        title={`${primaryWord.word} telaffuzunu dinle`}
-                        className={`w-6 h-6 rounded-lg border flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
-                          speakingKey === primarySpeakId
-                            ? isDarkMode
-                              ? 'bg-[#064e3b] text-[#6ee7b7] border-[#34d399] animate-pulse'
-                              : 'bg-[#dcfce7] text-[#15803d] border-[#86efac] animate-pulse'
-                            : isDarkMode
-                            ? 'bg-[#0f172a] text-[#94a3b8] border-[#334155] hover:text-[#ffffff] hover:border-[#34d399]'
-                            : 'bg-[#f8fafc] text-[#475569] border-[#cbd5e1] hover:text-[#15803d] hover:border-[#86efac]'
-                        }`}
-                      >
-                        <Volume2 width={13} height={13} fill="none" stroke="currentColor" className="w-3.5 h-3.5" />
-                      </button>
-                    )}
                   </div>
                 </div>
               );
@@ -2990,30 +2902,10 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
                   >
                     {item.trMeaning || item.meaning}
                   </span>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onToggleFavorite(item.id, item);
-                    }}
-                    aria-label={item.isFavorite ? 'Defterde (çıkarmak için dokunun)' : 'Deftere Ekle'}
-                    title={item.isFavorite ? 'Defterimden Çıkar' : 'Deftere Ekle'}
-                    className={`w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 transition-all active:scale-95 cursor-pointer ${
-                      item.isFavorite
-                        ? isDarkMode
-                          ? 'bg-[#064e3b] text-[#6ee7b7] border-[#34d399]'
-                          : 'bg-[#dcfce7] text-[#166534] border-[#86efac]'
-                        : isDarkMode
-                        ? 'bg-[#059669] hover:bg-[#10b981] text-[#ffffff] border-[#34d399]'
-                        : 'bg-[#16a34a] hover:bg-[#15803d] text-[#ffffff] border-[#16a34a]'
-                    }`}
-                  >
-                    {item.isFavorite ? (
-                      <Check width={14} height={14} fill="none" stroke="currentColor" className="w-3.5 h-3.5" />
-                    ) : (
-                      <Plus width={14} height={14} fill="none" stroke="currentColor" className="w-3.5 h-3.5" />
-                    )}
-                  </button>
+                  <FavoriteHeartButton
+                    isFavorite={Boolean(item.isFavorite)}
+                    onToggle={() => onToggleFavorite(item.id, item)}
+                  />
                 </div>
                 </div>
                 {rowIdx === 0 && shouldShowHomographBanner && renderHomographPromptBanner(true)}
@@ -3671,6 +3563,7 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
         <DailyDiscoveryCards
           words={words}
           onAddWordToFavorites={handleAddDailyWordToFavorites}
+          onToggleFavorite={onToggleFavorite}
         />
       ) : isDropdownVisible ? null : focusedDropdownWord ? (
         <div className="space-y-3">
@@ -3795,32 +3688,12 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => onToggleFavorite(focusedDropdownWord.id, focusedDropdownWord)}
-                  className={`inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3.5 py-1.5 rounded-xl border text-xs font-bold whitespace-nowrap shrink-0 transition-all active:scale-95 cursor-pointer ${
-                    focusedDropdownWord.isFavorite
-                      ? isDarkMode
-                        ? 'bg-[#064e3b] text-[#6ee7b7] border-[#34d399]'
-                        : 'bg-[#dcfce7] text-[#166534] border-[#86efac]'
-                      : isDarkMode
-                      ? 'bg-[#047857] hover:bg-[#059669] text-[#ffffff] border-[#34d399] shadow-xs'
-                      : 'bg-[#16a34a] hover:bg-[#15803d] text-[#ffffff] border-[#16a34a] shadow-xs'
-                  }`}
-                  title={focusedDropdownWord.isFavorite ? 'Defterimden Çıkar' : 'Deftere Ekle'}
-                >
-                  {focusedDropdownWord.isFavorite ? (
-                    <>
-                      <Check width={14} height={14} fill="none" stroke="currentColor" className="w-3.5 h-3.5" />
-                      <span>Defterde</span>
-                    </>
-                  ) : (
-                    <>
-                      <Plus width={14} height={14} fill="none" stroke="currentColor" className="w-3.5 h-3.5" />
-                      <span>Deftere Ekle</span>
-                    </>
-                  )}
-                </button>
+                <FavoriteHeartButton
+                  isFavorite={Boolean(focusedDropdownWord.isFavorite)}
+                  onToggle={() =>
+                    onToggleFavorite(focusedDropdownWord.id, focusedDropdownWord)
+                  }
+                />
               </div>
 
               <div

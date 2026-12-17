@@ -24,6 +24,7 @@ import { WordEntry } from '../types';
 import { speakText } from '../utils/textToSpeech';
 import { getCefrBadgeClass } from '../utils/themeBadges';
 import { registerBackHandler } from '../utils/backButtonGuard';
+import { FavoriteHeartButton } from './FavoriteHeartButton';
 import confetti from 'canvas-confetti';
 
 export type DeckFilter = 'all' | 'a1-a2' | 'b1-b2' | 'favorites';
@@ -41,6 +42,7 @@ interface SpeedMatchGameProps {
   onNavigateToDictionary?: () => void;
   onNavigateToFlashcards?: () => void;
   onAddWordsToFavorites?: (wordIds: string[], fallbackEntries?: WordEntry[]) => void;
+  onToggleFavorite?: (id: string, fallbackEntry?: WordEntry) => void;
   onActiveGameChange?: (isActive: boolean) => void;
 }
 
@@ -112,6 +114,7 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
   onNavigateToDictionary,
   onNavigateToFlashcards,
   onAddWordsToFavorites,
+  onToggleFavorite,
   onActiveGameChange,
 }) => {
   // Game Mode: 'classic' (relaxed round) vs 'time_attack' (60s countdown)
@@ -1766,39 +1769,20 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
                             </div>
 
                             <div className="shrink-0">
-                              {isJustAdded ? (
-                                <span
-                                  className={`inline-flex items-center justify-center min-h-[34px] px-2.5 py-1 rounded-lg border text-[11px] font-bold whitespace-nowrap select-none ${
-                                    isDarkMode
-                                      ? 'bg-[#064e3b] text-[#6ee7b7] border-[#34d399]'
-                                      : 'bg-[#dcfce7] text-[#166534] border-[#86efac]'
-                                  }`}
-                                >
-                                  Eklendi ✓
-                                </span>
-                              ) : isAlreadySaved ? (
-                                <span
-                                  className={`inline-flex items-center justify-center min-h-[34px] px-2.5 py-1 rounded-lg border text-[11px] font-bold whitespace-nowrap select-none ${
-                                    isDarkMode
-                                      ? 'bg-[#064e3b] text-[#6ee7b7] border-[#34d399]'
-                                      : 'bg-[#dcfce7] text-[#166534] border-[#86efac]'
-                                  }`}
-                                >
-                                  Defterde ✓
-                                </span>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => handleAddSingleWordToNotebook(word)}
-                                  className={`inline-flex items-center justify-center min-h-[34px] px-2.5 py-1 rounded-lg border text-[11px] font-bold whitespace-nowrap transition-all active:scale-95 cursor-pointer ${
-                                    isDarkMode
-                                      ? 'bg-[#047857] hover:bg-[#059669] text-[#ffffff] border-[#34d399]'
-                                      : 'bg-[#ffffff] hover:bg-[#dcfce7] text-[#15803d] border-[#16a34a]'
-                                  }`}
-                                >
-                                  + Deftere Ekle
-                                </button>
-                              )}
+                              <FavoriteHeartButton
+                                isFavorite={
+                                  onToggleFavorite
+                                    ? isWordAlreadyInNotebook(word)
+                                    : isJustAdded || isAlreadySaved
+                                }
+                                onToggle={() => {
+                                  if (onToggleFavorite) {
+                                    onToggleFavorite(word.id, word);
+                                  } else {
+                                    handleAddSingleWordToNotebook(word);
+                                  }
+                                }}
+                              />
                             </div>
                           </li>
                         );
@@ -1868,39 +1852,20 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
                             </div>
 
                             <div className="shrink-0">
-                              {isJustAdded ? (
-                                <span
-                                  className={`inline-flex items-center justify-center min-h-[34px] px-2.5 py-1 rounded-lg border text-[11px] font-bold whitespace-nowrap select-none ${
-                                    isDarkMode
-                                      ? 'bg-[#064e3b] text-[#6ee7b7] border-[#34d399]'
-                                      : 'bg-[#dcfce7] text-[#166534] border-[#86efac]'
-                                  }`}
-                                >
-                                  Eklendi ✓
-                                </span>
-                              ) : isAlreadySaved ? (
-                                <span
-                                  className={`inline-flex items-center justify-center min-h-[34px] px-2.5 py-1 rounded-lg border text-[11px] font-bold whitespace-nowrap select-none ${
-                                    isDarkMode
-                                      ? 'bg-[#064e3b] text-[#6ee7b7] border-[#34d399]'
-                                      : 'bg-[#dcfce7] text-[#166534] border-[#86efac]'
-                                  }`}
-                                >
-                                  Defterde ✓
-                                </span>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => handleAddSingleWordToNotebook(word)}
-                                  className={`inline-flex items-center justify-center min-h-[34px] px-2.5 py-1 rounded-lg border text-[11px] font-bold whitespace-nowrap transition-all active:scale-95 cursor-pointer ${
-                                    isDarkMode
-                                      ? 'bg-[#047857] hover:bg-[#059669] text-[#ffffff] border-[#34d399]'
-                                      : 'bg-[#ffffff] hover:bg-[#dcfce7] text-[#15803d] border-[#16a34a]'
-                                  }`}
-                                >
-                                  + Deftere Ekle
-                                </button>
-                              )}
+                              <FavoriteHeartButton
+                                isFavorite={
+                                  onToggleFavorite
+                                    ? isWordAlreadyInNotebook(word)
+                                    : isJustAdded || isAlreadySaved
+                                }
+                                onToggle={() => {
+                                  if (onToggleFavorite) {
+                                    onToggleFavorite(word.id, word);
+                                  } else {
+                                    handleAddSingleWordToNotebook(word);
+                                  }
+                                }}
+                              />
                             </div>
                           </li>
                         );

@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { WordEntry, PartOfSpeech, CefrLevel, WordStatus } from '../types';
 import { VerbConjugationBadge } from '../utils/verbConjugation';
+import { FavoriteHeartButton } from './FavoriteHeartButton';
 import { ProgressView } from './ProgressView';
 import { registerBackHandler, notifyOverlayOpened } from '../utils/backButtonGuard';
 
@@ -600,15 +601,10 @@ export const FavoritesView: React.FC<FavoritesViewProps> = ({
                   </div>
 
                   {/* Heart (Defterim) Remove Button */}
-                  <button
-                    type="button"
-                    onClick={() => onToggleFavorite(item.id)}
-                    className="p-2 rounded-xl bg-[#fff1f2] dark:bg-[#4c0519] border border-[#fecdd3] dark:border-[#9f1239] text-[#e11d48] dark:text-[#fb7185] hover:bg-[#ffe4e6] dark:hover:bg-[#881337] transition-all active:scale-110 cursor-pointer shrink-0"
-                    title="Defterimden Çıkar"
-                    aria-label="Defterimden Çıkar"
-                  >
-                    <Heart width={20} height={20} fill="#e11d48" stroke="#e11d48" className="w-5 h-5" />
-                  </button>
+                  <FavoriteHeartButton
+                    isFavorite={true}
+                    onToggle={() => onToggleFavorite(item.id)}
+                  />
                 </div>
 
                 {/* Turkish Meaning - Tap to Expand in place */}
