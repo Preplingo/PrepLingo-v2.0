@@ -49,9 +49,33 @@ interface IndexedOfflineItem {
  * Fast O(1) lookup Set containing all lowercase English words in the Prep Cards pool.
  * Any word from sozluk.json found in this Set is strictly excluded so there is ZERO duplication.
  */
-export const PREP_CARD_WORD_SET: Set<string> = new Set(
-  INITIAL_WORDS.map((item) => item.word.trim().toLowerCase()).filter(Boolean)
-);
+export const PREP_CARD_WORD_SET: Set<string> = (() => {
+  const set = new Set<string>();
+  const stripDiacritics = (s: string) =>
+    s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  for (let i = 0; i < INITIAL_WORDS.length; i++) {
+    const item = INITIAL_WORDS[i];
+    const w = item.word?.trim().toLowerCase();
+    if (w) {
+      set.add(w);
+      const plain = stripDiacritics(w);
+      if (plain && plain !== w) set.add(plain);
+    }
+    if (Array.isArray(item.variants)) {
+      for (let j = 0; j < item.variants.length; j++) {
+        const v = item.variants[j]?.trim().toLowerCase();
+        if (v) {
+          set.add(v);
+          const dotless = v.replace(/\.+$/, '');
+          if (dotless.length >= 2 && dotless !== v) {
+            set.add(dotless);
+          }
+        }
+      }
+    }
+  }
+  return set;
+})();
 
 function normalizeTurkishPosLabel(token: string): string {
   const lower = token.trim().toLocaleLowerCase('tr-TR');
@@ -720,7 +744,11 @@ class ExternalOfflineDictionary {
    */
   public findExact(word: string, extraExcludedSet?: Set<string>): WordEntry | null {
     if (!word) return null;
-    const key = word.trim().toLowerCase();
+    const trimmed = word.trim();
+    if (!trimmed) return null;
+    const keyEn = trimmed.toLocaleLowerCase('en-US');
+    const keyNorm = normalizeForSearch(trimmed);
+    const key = keyEn || keyNorm;
     if (!key || PREP_CARD_WORD_SET.has(key) || extraExcludedSet?.has(key)) {
       return null;
     }
@@ -730,8 +758,108 @@ class ExternalOfflineDictionary {
       return null;
     }
 
-    const found = this.byWordMap.get(key);
-    return found ? createOfflineWordEntry(found) : null;
+    const found = this.byWordMap.get(keyEn) || (keyNorm ? this.byWordMap.get(keyNorm) : undefined);
+    if (!found || PREP_CARD_WORD_SET.has(found.wLower) || extraExcludedSet?.has(found.wLower)) {
+      return null;
+    }
+    return createOfflineWordEntry(found);
+  }
+
+  /**
+   * Pure synchronous O(1) in-memory exact English lookup (zero fetch / zero side effects).
+   * Supports all word lengths including 2-letter prepositions (in, on, at, to, of, by, up, etc.).
+   */
+  public findExactInMemory(word: string, extraExcludedSet?: Set<string>): WordEntry | null {
+    if (!this.isLoaded || !word) return null;
+    const trimmed = word.trim();
+    if (!trimmed || hasTurkishSpecificChars(trimmed)) return null;
+
+    const keyEn = trimmed.toLocaleLowerCase('en-US');
+    const keyNorm = normalizeForSearch(trimmed);
+    if (!keyEn && !keyNorm) return null;
+
+    if (
+      (keyEn && (PREP_CARD_WORD_SET.has(keyEn) || extraExcludedSet?.has(keyEn))) ||
+      (keyNorm && (PREP_CARD_WORD_SET.has(keyNorm) || extraExcludedSet?.has(keyNorm)))
+    ) {
+      return null;
+    }
+
+    const found = this.byWordMap.get(keyEn) || (keyNorm ? this.byWordMap.get(keyNorm) : undefined);
+    if (!found || PREP_CARD_WORD_SET.has(found.wLower) || extraExcludedSet?.has(found.wLower)) {
+      return null;
+    }
+
+    return createOfflineWordEntry(found);
+  }
+
+  /**
+   * Pure synchronous in-memory exact Turkish meaning lookup (zero fetch / zero side effects).
+   * Returns ONLY the single best exact-matching record (never mixes partial Tier 2 matches).
+   */
+  public findExactTurkishInMemory(
+    query: string,
+    extraExcludedSet?: Set<string>
+  ): WordEntry | null {
+    if (!this.isLoaded || !query) return null;
+    const trimmed = query.trim();
+    if (!trimmed) return null;
+
+    const queryTrLower = toTurkishLower(trimmed);
+    const normQuery = normalizeForSearch(trimmed);
+    const queryHasTurkish = hasTurkishSpecificChars(trimmed);
+    if (!queryTrLower && !normQuery) return null;
+
+    let bestItem: IndexedOfflineItem | null = null;
+    let bestScore = -1;
+
+    for (let i = 0; i < this.items.length; i++) {
+      const item = this.items[i];
+      if (PREP_CARD_WORD_SET.has(item.wLower) || extraExcludedSet?.has(item.wLower)) continue;
+
+      if (queryHasTurkish) {
+        if (!item.tLower.includes(queryTrLower)) continue;
+      } else {
+        if (!item.tNorm.includes(normQuery)) continue;
+      }
+
+      const pieces = item.t.split(/[,;]+/);
+      for (let sIdx = 0; sIdx < pieces.length; sIdx++) {
+        const piece = pieces[sIdx].trim().replace(/\s+/g, ' ');
+        if (!piece) continue;
+        const pieceLower = toTurkishLower(piece);
+        const pieceCleanLower = pieceLower.replace(/^\([^)]*\)\s*/, '').trim();
+
+        let exactDiacritic = pieceLower === queryTrLower || pieceCleanLower === queryTrLower;
+        let exactMatch = exactDiacritic;
+
+        if (!exactMatch && !queryHasTurkish && normQuery) {
+          const pieceNorm = normalizeForSearch(piece);
+          const pieceCleanNorm = normalizeForSearch(piece.replace(/^\([^)]*\)\s*/, '').trim());
+          if (pieceNorm === normQuery || pieceCleanNorm === normQuery) {
+            exactMatch = true;
+          }
+        }
+
+        if (exactMatch) {
+          const isSingleWord = !item.wLower.includes(' ');
+          // Prefer exact diacritic, primary sense (sIdx === 0), single word, and shorter English word
+          const score =
+            (exactDiacritic ? 1000 : 500) +
+            (sIdx === 0 ? 200 : sIdx === 1 ? 100 : 0) +
+            (isSingleWord ? 50 : 0) -
+            Math.min(item.wLower.length, 40);
+
+          if (score > bestScore) {
+            bestScore = score;
+            bestItem = item;
+          }
+          break;
+        }
+      }
+    }
+
+    return bestItem ? createOfflineWordEntry(bestItem) : null;
   }
 
   /**
@@ -1041,6 +1169,20 @@ export function findExactInOfflineDictionary(
   extraExcludedSet?: Set<string>
 ): WordEntry | null {
   return offlineDictionary.findExact(word, extraExcludedSet);
+}
+
+export function findExactOfflineWordInMemory(
+  word: string,
+  extraExcludedSet?: Set<string>
+): WordEntry | null {
+  return offlineDictionary.findExactInMemory(word, extraExcludedSet);
+}
+
+export function findExactOfflineTurkishInMemory(
+  query: string,
+  extraExcludedSet?: Set<string>
+): WordEntry | null {
+  return offlineDictionary.findExactTurkishInMemory(query, extraExcludedSet);
 }
 
 export function ensureOfflineDictionaryLoaded(): Promise<void> {

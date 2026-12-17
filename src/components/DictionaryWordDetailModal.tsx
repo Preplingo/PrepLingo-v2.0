@@ -16,6 +16,15 @@ import { speakText } from '../utils/textToSpeech';
 import { getCefrBadgeClass, getPosBadgeClass, getPosTurkishLabel } from '../utils/themeBadges';
 import { VerbConjugationBadge } from '../utils/verbConjugation';
 
+const extractBulletItems = (text: string): string[] | null => {
+  if (!text || !text.includes('•')) return null;
+  const items = text
+    .split('•')
+    .map((part) => part.trim())
+    .filter(Boolean);
+  return items.length > 0 ? items : null;
+};
+
 interface DictionaryWordDetailModalProps {
   word: WordEntry;
   groupLabel?: string;
@@ -214,13 +223,26 @@ export const DictionaryWordDetailModal: React.FC<DictionaryWordDetailModalProps>
                 >
                   <Volume2 width={18} height={18} fill="none" stroke="currentColor" className="w-[18px] h-[18px]" />
                 </button>
-                {word.phonetic && word.phonetic !== '/-/' && (
+                {word.phonetic &&
+                  word.phonetic !== '/-/' &&
+                  word.phonetic.trim().toLowerCase() !== `/${word.word.trim().toLowerCase()}/` && (
                   <span
                     className={`text-xs sm:text-sm font-mono ${
                       isDarkMode ? 'text-[#94a3b8]' : 'text-[#64748b]'
                     }`}
                   >
                     {word.phonetic}
+                  </span>
+                )}
+                {Array.isArray(word.variants) && word.variants.length > 0 && (
+                  <span
+                    className={`text-xs font-medium px-2 py-0.5 rounded-lg border shrink-0 ${
+                      isDarkMode
+                        ? 'bg-[#0f172a] text-[#94a3b8] border-[#334155]'
+                        : 'bg-[#f8fafc] text-[#475569] border-[#cbd5e1]'
+                    }`}
+                  >
+                    varyant: {word.variants.join(', ')}
                   </span>
                 )}
               </div>
@@ -263,7 +285,7 @@ export const DictionaryWordDetailModal: React.FC<DictionaryWordDetailModalProps>
                       {word.cefrLevel}
                     </span>
                     <span className={`text-[11px] px-2.5 py-0.5 rounded-lg ${getPosBadgeClass(word.partOfSpeech)}`}>
-                      {getPosTurkishLabel(word.partOfSpeech)}
+                      {word.posLabel || getPosTurkishLabel(word.partOfSpeech)}
                     </span>
                     {onUpdateStatus && (
                       <button
@@ -410,28 +432,54 @@ export const DictionaryWordDetailModal: React.FC<DictionaryWordDetailModalProps>
             </div>
           )}
 
-          {/* Academic Exam Tip */}
-          {hasTip && (
-            <div
-              className={`flex items-start gap-2.5 text-xs p-3.5 rounded-2xl border ${
-                isDarkMode
-                  ? 'bg-[#451a03] border-[#92400e] text-[#fef3c7]'
-                  : 'bg-[#fffbeb] border-[#fde68a] text-[#451a03]'
-              }`}
-            >
-              <Sparkles width={16} height={16} fill="none" stroke="#d97706" className="w-4 h-4 shrink-0 mt-0.5" />
-              <div>
-                <strong
-                  className={`font-bold block mb-0.5 ${
-                    isDarkMode ? 'text-[#fde68a]' : 'text-[#451a03]'
-                  }`}
-                >
-                  Hazırlık Sınavı İpucu:
-                </strong>
-                <span className="leading-relaxed">{word.academicNote}</span>
+          {/* Academic Exam Tip / Usage Guide (renders each • bullet as its own <li> line) */}
+          {hasTip && (() => {
+            const noteText = (word.academicNote || '').trim();
+            const bulletItems = extractBulletItems(noteText);
+            return (
+              <div
+                className={`flex items-start gap-2.5 text-xs p-3.5 rounded-2xl border ${
+                  isDarkMode
+                    ? 'bg-[#451a03] border-[#92400e] text-[#fef3c7]'
+                    : 'bg-[#fffbeb] border-[#fde68a] text-[#451a03]'
+                }`}
+              >
+                <Sparkles width={16} height={16} fill="none" stroke="#d97706" className="w-4 h-4 shrink-0 mt-0.5" />
+                <div className="min-w-0 flex-1">
+                  {bulletItems ? (
+                    <>
+                      <strong
+                        className={`font-bold block mb-1.5 ${
+                          isDarkMode ? 'text-[#fde68a]' : 'text-[#451a03]'
+                        }`}
+                      >
+                        Kullanım ve Örnekler:
+                      </strong>
+                      <ul className="space-y-1.5 list-none">
+                        {bulletItems.map((line, idx) => (
+                          <li key={idx} className="flex items-start gap-1.5 leading-relaxed">
+                            <span aria-hidden="true" className="font-bold shrink-0">•</span>
+                            <span className="min-w-0 break-words">{line}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </>
+                  ) : (
+                    <>
+                      <strong
+                        className={`font-bold block mb-0.5 ${
+                          isDarkMode ? 'text-[#fde68a]' : 'text-[#451a03]'
+                        }`}
+                      >
+                        Hazırlık Sınavı İpucu:
+                      </strong>
+                      <span className="leading-relaxed">{noteText}</span>
+                    </>
+                  )}
+                </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
 
           {/* Collocations */}
           {hasCollocations && word.collocations && (

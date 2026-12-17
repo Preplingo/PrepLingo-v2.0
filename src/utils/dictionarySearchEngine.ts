@@ -54,7 +54,10 @@ export function detectSearchDirection(
   let hasEnPrefix = false;
   for (let i = 0; i < prepCardWords.length; i++) {
     const idx = getWordSearchIndex(prepCardWords[i]);
-    if (idx.wordNorm.startsWith(normQuery)) {
+    if (
+      idx.wordNorm.startsWith(normQuery) ||
+      idx.variantNorms.some((vn) => vn.startsWith(normQuery))
+    ) {
       hasEnPrefix = true;
       break;
     }
@@ -98,8 +101,39 @@ interface SenseMatchEvaluation {
 }
 
 /**
- * Evaluates a single comma/semicolon-separated Turkish meaning piece against the query.
- * Returns null if the piece does NOT match (excluding unrelated side meanings).
+ * Splits a Turkish meaning string by comma/semicolon ONLY outside parentheses
+ * so parenthetical explanations like "(yönelme, amaç, sınır)" are never broken.
+ */
+export function splitTurkishSensesOutsideParens(text: string): string[] {
+  if (!text) return [];
+  const results: string[] = [];
+  let start = 0;
+  let depth = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '(') {
+      depth++;
+    } else if (ch === ')') {
+      if (depth > 0) depth--;
+    } else if (depth === 0 && (ch === ',' || ch === ';')) {
+      const part = text.slice(start, i).trim().replace(/\s+/g, ' ');
+      if (part) results.push(part);
+      start = i + 1;
+    }
+  }
+  const tail = text.slice(start).trim().replace(/\s+/g, ' ');
+  if (tail) results.push(tail);
+  return results;
+}
+
+const MAX_ENGLISH_EQUIVALENTS_PER_ROW = 16;
+const MAX_TURKISH_SIMILAR_FALLBACK_ROWS = 4;
+
+/**
+ * Evaluates a single parenthesis-safe Turkish meaning piece against the query.
+ * - Tier 1: Exact Turkish match (===)
+ * - Tier 2: Direct startsWith match (letter-by-letter live filtering)
+ * - Tier 3: Secondary containing / inner word-start match (ONLY used when 0 direct matches exist)
  */
 function evaluateTurkishPiece(
   pieceRaw: string,
@@ -120,30 +154,25 @@ function evaluateTurkishPiece(
     return { tier: 1, isExactDiacritic: true };
   }
 
-  // 2. Direct startsWith match (Turkish-locale exact)
+  // 2. Direct startsWith match (Turkish-locale exact, letter-by-letter)
   if (pieceLower.startsWith(queryTrLower) || pieceCleanLower.startsWith(queryTrLower)) {
     return { tier: 2, isExactDiacritic: true };
   }
 
-  // 3. Secondary word-start match (Turkish-locale exact)
+  // 3. Secondary word-start / containing fallback (ONLY surfaced when 0 direct matches exist)
   const rawTokens = extractTurkishTokens(pieceLower);
   if (!isMultiWord) {
-    // Any subsequent word in the Turkish sense starts with queryTrLower
-    if (rawTokens.some((tok) => tok.startsWith(queryTrLower))) {
+    if (
+      rawTokens.some((tok) => tok.startsWith(queryTrLower)) ||
+      (queryTrLower.length >= 3 && pieceLower.includes(queryTrLower))
+    ) {
       return { tier: 3, isExactDiacritic: true };
     }
-  } else {
-    // Multi-word phrase: check if every query word starts a word in this piece
-    if (
-      pieceLower.includes(queryTrLower) ||
-      queryRawTokens.every((qt) => rawTokens.some((tok) => tok.startsWith(qt)))
-    ) {
-      // Check if it starts at a word boundary
-      const startsAtWordBoundary = rawTokens.some((tok) => tok.startsWith(queryRawTokens[0]));
-      if (startsAtWordBoundary) {
-        return { tier: 3, isExactDiacritic: true };
-      }
-    }
+  } else if (
+    pieceLower.includes(queryTrLower) ||
+    queryRawTokens.every((qt) => rawTokens.some((tok) => tok.startsWith(qt)))
+  ) {
+    return { tier: 3, isExactDiacritic: true };
   }
 
   // If the user explicitly typed Turkish characters (ç, ğ, ı, İ, ö, ş, ü),
@@ -166,7 +195,10 @@ function evaluateTurkishPiece(
 
   const normTokens = pieceNorm.split(' ').filter(Boolean);
   if (queryNormTokens.length <= 1) {
-    if (normTokens.some((tok) => tok.startsWith(normQuery))) {
+    if (
+      normTokens.some((tok) => tok.startsWith(normQuery)) ||
+      (normQuery.length >= 3 && pieceNorm.includes(normQuery))
+    ) {
       return { tier: 3, isExactDiacritic: false };
     }
   } else if (queryNormTokens.every((qt) => normTokens.some((tok) => tok.startsWith(qt)))) {
@@ -184,10 +216,10 @@ interface CandidateWordRecord {
 }
 
 /**
- * Splits Turkish meanings by comma/semicolon, filters ONLY matching pieces,
- * deduplicates & groups English equivalents under a single Turkish row,
- * prioritizes 2,500+ academic words over 85,000+ general offline dictionary words,
- * and appends secondary word-start phrases only when direct matches < 5.
+ * Splits Turkish meanings outside parentheses, filters by strict startsWith (exact === first),
+ * deduplicates & groups up to 16 English equivalents under each unique Turkish row,
+ * prioritizes Tier 1 academic words over Tier 2 general offline dictionary words,
+ * and falls back to at most 4 similar/containing rows ONLY when 0 direct startsWith matches exist.
  */
 export function buildTurkishGroupedResults(
   rawQuery: string,
@@ -224,7 +256,7 @@ export function buildTurkishGroupedResults(
       const meaningRaw = (entry.trMeaning || entry.meaning || '').trim();
       if (!meaningRaw) continue;
 
-      const enKey = toTurkishLower((entry.word || '').trim());
+      const enKey = (entry.word || '').trim().toLocaleLowerCase('en-US');
       if (!enKey) continue;
 
       const isAcademic =
@@ -232,12 +264,9 @@ export function buildTurkishGroupedResults(
         (!entry.isOfflineDict &&
           !entry.id.startsWith('offline_') &&
           !entry.isOnlineDict &&
-          prepCardWordSet.has(entry.word.trim().toLocaleLowerCase('en-US')));
+          prepCardWordSet.has(enKey));
 
-      const pieces = meaningRaw
-        .split(/[,;]+/)
-        .map((p) => p.trim().replace(/\s+/g, ' '))
-        .filter(Boolean);
+      const pieces = splitTurkishSensesOutsideParens(meaningRaw);
 
       for (let sIdx = 0; sIdx < pieces.length; sIdx++) {
         const piece = pieces[sIdx];
@@ -305,7 +334,7 @@ export function buildTurkishGroupedResults(
     }
   };
 
-  // Process Academic Prep Cards first, then Offline General Dictionary
+  // Process Tier 1 Academic Prep Cards first, then in-memory Tier 2 Offline General Dictionary
   processEntries(prepCandidates, true);
   processEntries(offlineCandidates, false);
 
@@ -314,7 +343,7 @@ export function buildTurkishGroupedResults(
 
   for (const acc of groups.values()) {
     const sortedRecords = Array.from(acc.wordsByEnKey.values()).sort((a, b) => {
-      // 1. Academic (2,500+ fundamental pool) ALWAYS ahead of 85,000+ general offline dictionary
+      // 1. Academic (Tier 1) ahead of general offline dictionary (Tier 2)
       if (a.isAcademic !== b.isAcademic) {
         return a.isAcademic ? -1 : 1;
       }
@@ -333,7 +362,7 @@ export function buildTurkishGroupedResults(
         return aIsSingle ? -1 : 1;
       }
 
-      // 4. Shorter / more common word length first, then fewer noisy senses
+      // 4. Shorter / more common word length first, then alphabetical
       const lenDiff = a.entry.word.trim().length - b.entry.word.trim().length;
       if (lenDiff !== 0) return lenDiff;
 
@@ -347,7 +376,7 @@ export function buildTurkishGroupedResults(
     const row: TurkishGroupedRow = {
       key: acc.key,
       displayTr: acc.displayTr,
-      words: sortedRecords.map((r) => r.entry),
+      words: sortedRecords.slice(0, MAX_ENGLISH_EQUIVALENTS_PER_ROW).map((r) => r.entry),
       matchTier: acc.bestTier,
       isExactDiacritic: acc.isExactDiacritic,
       hasAcademic: acc.hasAcademic,
@@ -360,7 +389,7 @@ export function buildTurkishGroupedResults(
     }
   }
 
-  // Sort direct rows: exact first, exact Turkish diacritic first, shortest & closest Turkish meaning first, academic first
+  // Sort direct rows: exact (===) first, exact Turkish diacritic first, shortest & Turkish alphabetical
   directRows.sort((a, b) => {
     if (a.matchTier !== b.matchTier) return a.matchTier - b.matchTier;
     if (a.isExactDiacritic !== b.isExactDiacritic) return a.isExactDiacritic ? -1 : 1;
@@ -370,11 +399,12 @@ export function buildTurkishGroupedResults(
     return a.displayTr.localeCompare(b.displayTr, 'tr', { sensitivity: 'base' });
   });
 
-  // Rule 4.1: Only include secondary word-start expressions if direct matches < 5
-  if (directRows.length >= 5) {
+  // Strict startsWith rule: never mix secondary/containing matches when direct matches exist
+  if (directRows.length > 0) {
     return directRows;
   }
 
+  // Fallback ONLY when 0 direct startsWith matches exist: return at most 4 similar rows
   secondaryRows.sort((a, b) => {
     if (a.isExactDiacritic !== b.isExactDiacritic) return a.isExactDiacritic ? -1 : 1;
     if (a.hasAcademic !== b.hasAcademic) return a.hasAcademic ? -1 : 1;
@@ -383,13 +413,52 @@ export function buildTurkishGroupedResults(
     return a.displayTr.localeCompare(b.displayTr, 'tr', { sensitivity: 'base' });
   });
 
-  return [...directRows, ...secondaryRows];
+  return secondaryRows.slice(0, MAX_TURKISH_SIMILAR_FALLBACK_ROWS);
+}
+
+/**
+ * Scores EN->TR matches deterministically:
+ * - Exact case-insensitive match = 100 points (always #1)
+ * - startsWith prefix match = 80 points
+ * - Secondary multi-word token prefix match = 60 points
+ */
+function scoreEnglishMatch(
+  item: WordEntry,
+  queryEnLower: string,
+  queryTrLower: string,
+  normQuery: string
+): number {
+  const idx = getWordSearchIndex(item);
+  const wordEnLower = (item.word || '').trim().toLocaleLowerCase('en-US');
+
+  if (
+    wordEnLower === queryEnLower ||
+    idx.wordLower === queryTrLower ||
+    (normQuery !== '' && idx.wordNorm === normQuery) ||
+    idx.variantLowers.some((vl) => vl === queryEnLower) ||
+    (normQuery !== '' && idx.variantNorms.some((vn) => vn === normQuery))
+  ) {
+    return 100;
+  }
+
+  if (
+    wordEnLower.startsWith(queryEnLower) ||
+    idx.wordLower.startsWith(queryTrLower) ||
+    (normQuery !== '' && idx.wordNorm.startsWith(normQuery)) ||
+    idx.variantLowers.some((vl) => vl.startsWith(queryEnLower)) ||
+    (normQuery !== '' && idx.variantNorms.some((vn) => vn.startsWith(normQuery)))
+  ) {
+    return 80;
+  }
+
+  return 60;
 }
 
 /**
  * Ranks EN->TR results:
- * Exact English match first, Academic (2,500+ pool) ahead of 85,000+ general offline dictionary,
- * shortest prefix matches first, alphabetical tie-breaker.
+ * Exact English match (100 pts) ALWAYS first, startsWith (80 pts) next,
+ * Academic (2,500+ pool) ahead of 85,000+ general offline dictionary on equal score,
+ * shortest matches first, alphabetical tie-breaker.
  */
 export function rankEnglishResults(
   rawQuery: string,
@@ -398,6 +467,7 @@ export function rankEnglishResults(
   const trimmed = rawQuery.trim();
   if (!trimmed) return [];
 
+  const queryEnLower = trimmed.toLocaleLowerCase('en-US');
   const queryTrLower = toTurkishLower(trimmed);
   const normQuery = normalizeForSearch(trimmed);
 
@@ -405,7 +475,10 @@ export function rankEnglishResults(
   const byWord = new Map<string, WordEntry>();
   for (let i = 0; i < candidates.length; i++) {
     const item = candidates[i];
-    const key = normalizeForSearch(item.word || '') || toTurkishLower((item.word || '').trim());
+    const key =
+      (item.word || '').trim().toLocaleLowerCase('en-US') ||
+      normalizeForSearch(item.word || '') ||
+      toTurkishLower((item.word || '').trim());
     if (!key) continue;
     const existing = byWord.get(key);
     if (!existing) {
@@ -422,20 +495,13 @@ export function rankEnglishResults(
   const uniqueList = Array.from(byWord.values());
 
   return uniqueList.sort((a, b) => {
-    const idxA = getWordSearchIndex(a);
-    const idxB = getWordSearchIndex(b);
-
-    const aExact = idxA.wordLower === queryTrLower || idxA.wordNorm === normQuery;
-    const bExact = idxB.wordLower === queryTrLower || idxB.wordNorm === normQuery;
-    if (aExact !== bExact) return aExact ? -1 : 1;
+    const scoreA = scoreEnglishMatch(a, queryEnLower, queryTrLower, normQuery);
+    const scoreB = scoreEnglishMatch(b, queryEnLower, queryTrLower, normQuery);
+    if (scoreA !== scoreB) return scoreB - scoreA;
 
     const aIsAcademic = !a.isOfflineDict && !a.id.startsWith('offline_') && !a.isOnlineDict;
     const bIsAcademic = !b.isOfflineDict && !b.id.startsWith('offline_') && !b.isOnlineDict;
     if (aIsAcademic !== bIsAcademic) return aIsAcademic ? -1 : 1;
-
-    const aPrefix = idxA.wordLower.startsWith(queryTrLower) || idxA.wordNorm.startsWith(normQuery);
-    const bPrefix = idxB.wordLower.startsWith(queryTrLower) || idxB.wordNorm.startsWith(normQuery);
-    if (aPrefix !== bPrefix) return aPrefix ? -1 : 1;
 
     const lenDiff = a.word.trim().length - b.word.trim().length;
     if (lenDiff !== 0) return lenDiff;

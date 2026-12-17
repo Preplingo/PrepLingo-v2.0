@@ -34,6 +34,31 @@ type FavoritesSubTab = 'saved' | 'progress';
 type FavPosFilter = 'all' | 'verb' | 'noun' | 'adj' | 'adv';
 type FavSortOption = 'recent' | 'az';
 
+function isPrepositionEntry(item: WordEntry): boolean {
+  if (item.partOfSpeech === 'preposition' || item.type === 'preposition') {
+    return true;
+  }
+  const label = `${item.posLabel || ''} ${item.offlinePosLabel || ''}`.toLocaleLowerCase('tr-TR');
+  return label.includes('edat') || label.includes('preposition');
+}
+
+function extractFirstMeaning(text: string): string {
+  const raw = (text || '').trim();
+  if (!raw) return '';
+  let parenDepth = 0;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (ch === '(') {
+      parenDepth++;
+    } else if (ch === ')') {
+      if (parenDepth > 0) parenDepth--;
+    } else if (parenDepth === 0 && (ch === ',' || ch === ';')) {
+      return raw.slice(0, i).trim();
+    }
+  }
+  return raw;
+}
+
 export const FavoritesView: React.FC<FavoritesViewProps> = ({
   words,
   onToggleFavorite,
@@ -191,6 +216,8 @@ export const FavoritesView: React.FC<FavoritesViewProps> = ({
         return 'Zarf';
       case 'conjunction':
         return 'Bağlaç';
+      case 'preposition':
+        return 'Edat';
       default:
         return pos;
     }
@@ -449,6 +476,10 @@ export const FavoritesView: React.FC<FavoritesViewProps> = ({
             const isSpeakingEx = speakingId === `fav-ex-${item.id}`;
             const isOnlineEntry = Boolean(item.isOnlineDict || item.id.startsWith('online_'));
             const isOfflineEntry = Boolean(item.isOfflineDict || item.id.startsWith('offline_'));
+            const isPreposition = isPrepositionEntry(item);
+            const displayMeaning = isPreposition
+              ? extractFirstMeaning(item.trMeaning || item.meaning || '')
+              : item.trMeaning;
             const hasCollocations = Boolean(
               !isOnlineEntry &&
               !isOfflineEntry &&
@@ -457,6 +488,7 @@ export const FavoritesView: React.FC<FavoritesViewProps> = ({
               item.collocations.some((c) => typeof c === 'string' && c.trim().length > 0)
             );
             const hasTip = Boolean(
+              !isPreposition &&
               item.academicNote &&
               item.academicNote.trim().length > 0 &&
               !item.isGeneralDict &&
@@ -522,7 +554,7 @@ export const FavoritesView: React.FC<FavoritesViewProps> = ({
                           item.partOfSpeech
                         )}`}
                       >
-                        {item.offlinePosLabel || getPosTurkishLabel(item.partOfSpeech)}
+                        {item.posLabel || item.offlinePosLabel || getPosTurkishLabel(item.partOfSpeech)}
                       </span>
 
                       {onUpdateStatus && (
@@ -585,7 +617,7 @@ export const FavoritesView: React.FC<FavoritesViewProps> = ({
                   className="mt-3.5 pt-3 border-t border-[#f1f5f9] dark:border-[#334155] cursor-pointer flex items-center justify-between gap-2 hover:opacity-90"
                 >
                   <p className="text-base sm:text-lg font-bold text-[#0f172a] dark:text-[#f8fafc]">
-                    {item.trMeaning}
+                    {displayMeaning}
                   </p>
                   <button
                     type="button"

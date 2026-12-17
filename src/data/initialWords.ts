@@ -139,6 +139,8 @@ export function deduplicateWordEntries(entries: any[]): WordEntry[] {
         word: (w.word || '').trim(),
         phonetic: w.phonetic || `/${w.word}/`,
         partOfSpeech: normalizedPos,
+        posLabel: w.posLabel || undefined,
+        variants: Array.isArray(w.variants) && w.variants.length > 0 ? w.variants : undefined,
         type: normalizedType,
         cefrLevel: level,
         level: level,

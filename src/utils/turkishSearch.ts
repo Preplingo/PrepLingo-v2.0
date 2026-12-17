@@ -42,6 +42,11 @@ export function normalizeForSearch(text: string): string {
     .replace(/ı/g, 'i')
     .replace(/ö/g, 'o')
     .replace(/ç/g, 'c')
+    .replace(/[àáâãäå]/g, 'a')
+    .replace(/[èéêë]/g, 'e')
+    .replace(/[ìíîï]/g, 'i')
+    .replace(/[òóôõ]/g, 'o')
+    .replace(/[ùúû]/g, 'u')
     .replace(/[^a-z0-9]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -97,6 +102,8 @@ export interface WordSearchIndex {
   wordLower: string;
   wordNorm: string;
   wordTokens: string[];
+  variantLowers: string[];
+  variantNorms: string[];
   meaningLower: string;
   meaningNorm: string;
   meaningRawTokens: string[];
@@ -114,6 +121,20 @@ export function getWordSearchIndex(word: WordEntry): WordSearchIndex {
     const wordLower = toTurkishLower((word.word || '').trim());
     const wordNorm = normalizeForSearch(word.word || '');
     const wordTokens = wordNorm ? wordNorm.split(' ').filter(Boolean) : [];
+    const variantLowers = Array.isArray(word.variants)
+      ? word.variants.map((v) => v.trim().toLocaleLowerCase('en-US')).filter(Boolean)
+      : [];
+    const variantNorms = Array.isArray(word.variants)
+      ? word.variants
+          .map((v) => {
+            const trimmed = v.trim();
+            const norm = normalizeForSearch(trimmed);
+            // Avoid turning single-letter abbreviations like "c." into bare "c"
+            if (trimmed.endsWith('.') && norm.length < 2) return '';
+            return norm;
+          })
+          .filter(Boolean)
+      : [];
 
     const meaningRaw = (word.trMeaning || word.meaning || '').trim();
     const meaningLower = toTurkishLower(meaningRaw);
@@ -133,6 +154,8 @@ export function getWordSearchIndex(word: WordEntry): WordSearchIndex {
       wordLower,
       wordNorm,
       wordTokens,
+      variantLowers,
+      variantNorms,
       meaningLower,
       meaningNorm,
       meaningRawTokens,
@@ -166,7 +189,10 @@ export function fastMatchWord(word: WordEntry, rawQuery: string): boolean {
   if (!normQuery.includes(' ')) {
     if (
       !queryHasTurkish &&
-      (index.wordLower.startsWith(queryTrLower) || index.wordNorm.startsWith(normQuery))
+      (index.wordLower.startsWith(queryTrLower) ||
+        index.wordNorm.startsWith(normQuery) ||
+        index.variantLowers.some((vl) => vl.startsWith(queryTrLower)) ||
+        index.variantNorms.some((vn) => vn.startsWith(normQuery)))
     ) {
       return true;
     }
@@ -185,7 +211,10 @@ export function fastMatchWord(word: WordEntry, rawQuery: string): boolean {
   // Multi-word query (e.g. phrasal verb "carry out" or Turkish phrase "çeki düzen vermek")
   if (
     (!queryHasTurkish &&
-      (index.wordLower.startsWith(queryTrLower) || index.wordNorm.startsWith(normQuery))) ||
+      (index.wordLower.startsWith(queryTrLower) ||
+        index.wordNorm.startsWith(normQuery) ||
+        index.variantLowers.some((vl) => vl.startsWith(queryTrLower)) ||
+        index.variantNorms.some((vn) => vn.startsWith(normQuery)))) ||
     index.meaningSensesLower.some((s) => s.startsWith(queryTrLower)) ||
     (!queryHasTurkish && index.meaningSensesNorm.some((s) => s.startsWith(normQuery)))
   ) {

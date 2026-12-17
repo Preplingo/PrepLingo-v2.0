@@ -27,6 +27,8 @@ export interface WordEntry {
   word: string;
   phonetic?: string;
   partOfSpeech: PartOfSpeech;
+  posLabel?: string;
+  variants?: string[];
   cefrLevel: CefrLevel;
   trMeaning: string;
   enExample: string;
