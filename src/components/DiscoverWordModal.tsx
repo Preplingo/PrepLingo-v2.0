@@ -2,7 +2,6 @@ import React, { useEffect, useState, useRef } from 'react';
 import { Sparkles, Volume2, X } from 'lucide-react';
 import { WordEntry } from '../types';
 import { getCefrBadgeClass, getPosBadgeClass, getPosTurkishLabel } from '../utils/themeBadges';
-import { FavoriteHeartButton } from './FavoriteHeartButton';
 import { speakText } from '../utils/textToSpeech';
 
 interface DiscoverWordModalProps {
@@ -192,19 +191,24 @@ export const DiscoverWordModal: React.FC<DiscoverWordModalProps> = ({
           )}
         </div>
 
-        {/* Bottom Action Bar: Unified Heart Button & "Kapat" */}
-        <div className="flex items-center justify-between gap-3 pt-0.5">
-          <FavoriteHeartButton
-            isFavorite={Boolean(word.isFavorite)}
-            onToggle={() => onAddToNotebook(word)}
-          />
-
+        {/* Bottom Action Buttons: "Kapat" (left) & "Defterime Ekle" (right) */}
+        <div className="grid grid-cols-2 gap-2.5 pt-0.5">
           <button
             type="button"
             onClick={onClose}
-            className="flex-1 min-h-[46px] px-4 py-2.5 rounded-2xl bg-transparent dark:bg-[#0f172a] hover:bg-[#f1f5f9] dark:hover:bg-[#334155] text-[#334155] dark:text-[#e2e8f0] border border-[#cbd5e1] dark:border-[#475569] font-bold text-xs sm:text-sm transition-all cursor-pointer active:scale-[0.98]"
+            style={{ backgroundColor: '#16a34a', color: '#FFFFFF', borderColor: '#15803d' }}
+            className="legacy-btn-green min-h-[46px] px-3.5 py-2.5 rounded-2xl border bg-[#16a34a] hover:bg-[#15803d] text-[#ffffff] font-bold text-xs sm:text-sm shadow-sm transition-all flex items-center justify-center cursor-pointer active:scale-[0.98] whitespace-nowrap"
           >
-            Kapat
+            <span>Kapat</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onAddToNotebook(word)}
+            style={{ backgroundColor: '#16a34a', color: '#FFFFFF', borderColor: '#15803d' }}
+            className="legacy-btn-green min-h-[46px] px-3.5 py-2.5 rounded-2xl border bg-[#16a34a] hover:bg-[#15803d] text-[#ffffff] font-bold text-xs sm:text-sm shadow-sm transition-all flex items-center justify-center cursor-pointer active:scale-[0.98] whitespace-nowrap"
+          >
+            <span>Defterime Ekle</span>
           </button>
         </div>
       </div>
