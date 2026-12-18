@@ -1,5 +1,5 @@
 import React from 'react';
-import { Moon, Sun, Plus, Info } from 'lucide-react';
+import { Moon, Sun, Plus } from 'lucide-react';
 import { AppLogo } from './AppLogo';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -104,13 +104,12 @@ export const Header: React.FC<HeaderProps> = ({
             title="PrepLingo Hakkında"
             aria-label="PrepLingo Hakkında bilgi penceresini aç"
           >
-            <Info
-              width={16}
-              height={16}
-              fill="none"
-              stroke={darkMode ? '#94A3B8' : '#2E7D32'}
-              className="w-4 h-4"
-            />
+            <span
+              aria-hidden="true"
+              className="font-['Comic_Sans_MS','Comic_Sans',cursive] font-bold text-[20px] sm:text-[22px] leading-none select-none text-[#15803D] dark:text-[#E2E8F0]"
+            >
+              İ
+            </span>
           </button>
 
           {/* Sleek Day / Night Theme Toggle */}

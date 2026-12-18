@@ -12,6 +12,7 @@ import {
   Check,
   MessageSquareHeart,
   AlertTriangle,
+  ChevronDown,
 } from 'lucide-react';
 import { AppLogo } from './AppLogo';
 import { INITIAL_WORDS } from '../data/initialWords';
@@ -19,6 +20,7 @@ import {
   offlineDictionary,
   ensureOfflineDictionaryLoaded,
 } from '../data/offlineDictionaryLoader';
+import { FAQ_CATEGORIES } from '../data/faqData';
 
 interface AboutModalProps {
   isOpen: boolean;
@@ -34,7 +36,33 @@ export const AboutModal: React.FC<AboutModalProps> = ({
   const [copied, setCopied] = useState(false);
   const [offlineCount, setOfflineCount] = useState<number>(() => offlineDictionary.getCount());
   const [isOfflineReady, setIsOfflineReady] = useState<boolean>(() => offlineDictionary.getIsLoaded());
+  const [activeSection, setActiveSection] = useState<'info' | 'faq'>('info');
+  const [openIds, setOpenIds] = useState<Record<string, boolean>>({});
   const supportEmail = 'preplingostudio@gmail.com';
+
+  const toggleFaqItem = (id: string) => {
+    setOpenIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const renderFaqAnswer = (answer: string) => {
+    if (!answer.includes(supportEmail)) {
+      return answer;
+    }
+    const parts = answer.split(supportEmail);
+    return parts.map((part, idx) => (
+      <React.Fragment key={idx}>
+        {part}
+        {idx < parts.length - 1 && (
+          <a
+            href={`mailto:${supportEmail}`}
+            className="font-semibold underline text-[#15803d] dark:text-[#6ee7b7] hover:opacity-80 break-all"
+          >
+            {supportEmail}
+          </a>
+        )}
+      </React.Fragment>
+    ));
+  };
 
   useEffect(() => {
     const syncCounts = () => {
@@ -43,6 +71,7 @@ export const AboutModal: React.FC<AboutModalProps> = ({
     };
     const unsubscribe = offlineDictionary.subscribe(syncCounts);
     if (isOpen) {
+      setActiveSection('info');
       ensureOfflineDictionaryLoaded();
       syncCounts();
     }
@@ -93,40 +122,65 @@ export const AboutModal: React.FC<AboutModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-xl max-h-[90vh] bg-[#ffffff] dark:bg-[#1e293b] rounded-3xl p-6 sm:p-8 border-2 border-[#B4C6A6] dark:border-[#334155] overflow-y-auto space-y-5"
+        className="relative w-full max-w-xl max-h-[90vh] bg-[#ffffff] dark:bg-[#1e293b] rounded-3xl p-5 sm:p-7 border-2 border-[#B4C6A6] dark:border-[#334155] overflow-y-auto space-y-4"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Close Button */}
-        <button
-          type="button"
-          onClick={onClose}
-          className="absolute top-3.5 right-3.5 min-h-[44px] min-w-[44px] flex items-center justify-center text-[#475569] dark:text-[#cbd5e1] hover:text-[#0f172a] dark:hover:text-[#f8fafc] rounded-xl hover:bg-[#f1f5f9] dark:hover:bg-[#334155] transition-colors cursor-pointer"
-          title="Kapat"
-          aria-label="Kapat"
-        >
-          <X width={20} height={20} stroke="currentColor" fill="none" className="w-5 h-5" />
-        </button>
-
-        {/* Header / Brand info */}
-        <div className="flex items-center gap-3.5 pr-11">
-          <AppLogo size={46} />
-          <div>
-            <div className="flex items-center gap-2">
-              <h3 id="about-modal-title" className="text-xl sm:text-2xl font-bold font-['Outfit'] text-[#0f172a] dark:text-[#f8fafc]">
-                PrepLingo
-              </h3>
-              <span className="text-[10px] font-bold uppercase tracking-wider text-[#047857] dark:text-[#6ee7b7] bg-[#ecfdf5] dark:bg-[#064e3b] px-2.5 py-0.5 rounded-full border border-[#a7f3d0] dark:border-[#059669]">
-                AKADEMİK &amp; GENEL SÖZLÜK
-              </span>
-            </div>
-            <p className="text-xs text-[#475569] dark:text-[#94a3b8] mt-0.5">
-              Üniversite Hazırlık, YDS/IELTS/TOEFL ve Tüm İngilizce Öğrenenler İçin Sözlük &amp; Çalışma Platformu
-            </p>
+        {/* Top Row: Compact Brand + Close Button */}
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <AppLogo size={34} />
+            <h3
+              id="about-modal-title"
+              className="text-lg sm:text-xl font-bold font-['Outfit'] text-[#0f172a] dark:text-[#f8fafc] truncate"
+            >
+              PrepLingo
+            </h3>
           </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-[44px] min-w-[44px] shrink-0 flex items-center justify-center text-[#475569] dark:text-[#cbd5e1] hover:text-[#0f172a] dark:hover:text-[#f8fafc] rounded-xl hover:bg-[#f1f5f9] dark:hover:bg-[#334155] transition-colors cursor-pointer"
+            title="Kapat"
+            aria-label="Kapat"
+          >
+            <X width={20} height={20} stroke="currentColor" fill="none" className="w-5 h-5" />
+          </button>
         </div>
 
-        {/* Feature Cards Grid */}
-        <div className="space-y-3.5 pt-1 text-[#0f172a] dark:text-[#f8fafc] text-xs sm:text-sm">
+        {/* Fixed 50% / 50% Two-Column Section Switcher */}
+        <div className="grid grid-cols-2 gap-2 items-stretch">
+          <button
+            type="button"
+            aria-pressed={activeSection === 'info'}
+            onClick={() => setActiveSection('info')}
+            className={`flex items-center justify-center text-center px-3 py-2.5 rounded-2xl text-xs sm:text-sm font-bold leading-snug border-2 transition-all cursor-pointer ${
+              activeSection === 'info'
+                ? 'bg-[#ecfdf5] dark:bg-[#064e3b]/50 border-[#16a34a] dark:border-[#34d399] text-[#065f46] dark:text-[#ecfdf5] shadow-xs'
+                : 'bg-[#f8fafc] dark:bg-[#0f172a] border-[#e2e8f0] dark:border-[#334155] text-[#64748b] dark:text-[#94a3b8] hover:text-[#0f172a] dark:hover:text-[#e2e8f0] hover:border-[#cbd5e1] dark:hover:border-[#475569]'
+            }`}
+          >
+            <span>PrepLingo - Akademik Sözlük ve Çalışma Platformu</span>
+          </button>
+
+          <button
+            type="button"
+            aria-pressed={activeSection === 'faq'}
+            onClick={() => setActiveSection('faq')}
+            className={`flex items-center justify-center text-center px-3 py-2.5 rounded-2xl text-xs sm:text-sm font-bold leading-snug border-2 transition-all cursor-pointer ${
+              activeSection === 'faq'
+                ? 'bg-[#ecfdf5] dark:bg-[#064e3b]/50 border-[#16a34a] dark:border-[#34d399] text-[#065f46] dark:text-[#ecfdf5] shadow-xs'
+                : 'bg-[#f8fafc] dark:bg-[#0f172a] border-[#e2e8f0] dark:border-[#334155] text-[#64748b] dark:text-[#94a3b8] hover:text-[#0f172a] dark:hover:text-[#e2e8f0] hover:border-[#cbd5e1] dark:hover:border-[#475569]'
+            }`}
+          >
+            <span>SSS (Sık Sorulan Sorular)</span>
+          </button>
+        </div>
+
+        {activeSection === 'info' ? (
+          <>
+            {/* Feature Cards Grid */}
+            <div className="space-y-3.5 pt-1 text-[#0f172a] dark:text-[#f8fafc] text-xs sm:text-sm">
           {/* Section 1: Prep Exam & All Learners Focus */}
           <div className="p-4 rounded-2xl bg-[#ecfdf5] dark:bg-[#0f172a] border border-[#a7f3d0] dark:border-[#334155] space-y-1.5">
             <div className="flex items-center gap-2 font-bold text-[#065f46] dark:text-[#6ee7b7]">
@@ -245,24 +299,7 @@ export const AboutModal: React.FC<AboutModalProps> = ({
           </div>
         </div>
 
-        {/* Footer info & Dismiss */}
-        <div className="pt-2 flex flex-col sm:flex-row items-center justify-between gap-3 border-t border-[#f1f5f9] dark:border-[#334155]">
-          <div className="flex items-center gap-1.5 text-xs text-[#475569] dark:text-[#94a3b8]">
-            <ShieldCheck width={16} height={16} stroke="#10b981" fill="none" className="w-4 h-4 text-[#10b981]" />
-            <span>Kişisel verileriniz ve ilerlemeniz yalnızca cihazınızda saklanır.</span>
-          </div>
-
-          <button
-            type="button"
-            onClick={onClose}
-            style={{ backgroundColor: '#16a34a', color: '#ffffff' }}
-            className="legacy-btn-green w-full sm:w-auto min-h-[44px] px-6 py-2.5 rounded-xl bg-[#16a34a] hover:bg-[#15803d] text-[#ffffff] font-semibold text-xs sm:text-sm shadow-sm transition-all cursor-pointer active:scale-95"
-          >
-            Anladım
-          </button>
-        </div>
-
-        {/* Single-line Live Unique Total Word Counter at the very bottom */}
+        {/* Single-line Live Unique Total Word Counter */}
         <div className="pt-2.5 border-t border-[#E2F0D9] dark:border-[#334155] text-center">
           <p className="text-[11px] font-semibold text-[#0E2F0E] dark:text-[#94A3B8] truncate">
             {isOfflineReady && offlineCount > 0
@@ -289,6 +326,72 @@ export const AboutModal: React.FC<AboutModalProps> = ({
             </p>
           </div>
         </div>
+
+            {/* Footer info & Dismiss at the very bottom */}
+            <div className="pt-2.5 flex flex-col sm:flex-row items-center justify-between gap-3 border-t border-[#f1f5f9] dark:border-[#334155]">
+              <div className="flex items-center gap-1.5 text-xs text-[#475569] dark:text-[#94a3b8]">
+                <ShieldCheck width={16} height={16} stroke="#10b981" fill="none" className="w-4 h-4 shrink-0 text-[#10b981]" />
+                <span>Kişisel verileriniz ve ilerlemeniz yalnızca cihazınızda saklanır.</span>
+              </div>
+
+              <button
+                type="button"
+                onClick={onClose}
+                style={{ backgroundColor: '#16a34a', color: '#ffffff' }}
+                className="legacy-btn-green w-full sm:w-auto min-h-[44px] px-6 py-2.5 rounded-xl bg-[#16a34a] hover:bg-[#15803d] text-[#ffffff] font-semibold text-xs sm:text-sm shadow-sm transition-all cursor-pointer active:scale-95 shrink-0"
+              >
+                Anladım
+              </button>
+            </div>
+          </>
+        ) : (
+          /* Dedicated FAQ View (5 categories, 18 questions) */
+          <div className="space-y-3.5 pt-1 text-[#0f172a] dark:text-[#f8fafc] text-xs sm:text-sm">
+            {FAQ_CATEGORIES.map((category) => (
+              <div
+                key={category.id}
+                className="p-3.5 sm:p-4 rounded-2xl bg-[#f8fafc] dark:bg-[#0f172a] border border-[#e2e8f0] dark:border-[#334155] space-y-2.5"
+              >
+                <h4 className="text-xs sm:text-sm font-bold text-[#065f46] dark:text-[#6ee7b7] px-0.5">
+                  {category.title}
+                </h4>
+
+                <div className="rounded-xl bg-[#ffffff] dark:bg-[#1e293b] border border-[#e2e8f0] dark:border-[#334155] divide-y divide-[#e2e8f0] dark:divide-[#334155] overflow-hidden">
+                  {category.items.map((item) => {
+                    const isItemOpen = !!openIds[item.id];
+                    return (
+                      <div key={item.id}>
+                        <button
+                          type="button"
+                          aria-expanded={isItemOpen}
+                          onClick={() => toggleFaqItem(item.id)}
+                          className="w-full px-3.5 py-2.5 flex items-center justify-between gap-3 text-left text-xs font-semibold text-[#0f172a] dark:text-[#f8fafc] hover:bg-[#f8fafc] dark:hover:bg-[#334155]/60 transition-colors cursor-pointer"
+                        >
+                          <span className="leading-snug">{item.question}</span>
+                          <ChevronDown
+                            width={16}
+                            height={16}
+                            stroke="currentColor"
+                            fill="none"
+                            className={`w-4 h-4 shrink-0 text-[#475569] dark:text-[#94a3b8] transition-transform duration-150 ${
+                              isItemOpen ? 'rotate-180' : ''
+                            }`}
+                          />
+                        </button>
+
+                        {isItemOpen && (
+                          <div className="px-3.5 pb-3 pt-1.5 bg-[#f8fafc]/70 dark:bg-[#0f172a]/50 border-t border-[#f1f5f9] dark:border-[#334155]/70 text-xs text-[#475569] dark:text-[#cbd5e1] leading-relaxed whitespace-pre-line break-words">
+                            {renderFaqAnswer(item.answer)}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );
