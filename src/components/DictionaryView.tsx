@@ -1469,19 +1469,20 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
 
     if (effectiveDirection === 'tr-en') {
       // TR -> EN unified grouped pipeline:
-      // Combines Tier 1 (Hazırlık Kartları) and in-memory Tier 2 (sozluk.json, strict 300-record scan cap)
+      // Combines Tier 1 (Hazırlık Kartları) and in-memory Tier 2 (sozluk.json, length >= 2, strict 300-record scan cap)
       // with parenthesis-safe Turkish splitting, letter-by-letter startsWith filtering,
       // deduplicated English equivalents (max 16 inline per row), and 4-row fallback only when 0 startsWith hits exist.
-      const offlineCandidates = canUseOfflineDict
-        ? collectInMemoryOfflineTurkishCandidates(
-            trimmedQuery,
-            offlineDictionary.getEntriesForExport(),
-            posFilter,
-            prepCardWordSet,
-            hydrateEntry,
-            MAX_OFFLINE_TR_RAW_SCAN_RECORDS
-          )
-        : [];
+      const offlineCandidates =
+        canUseOfflineDict && trimmedQuery.length >= 2
+          ? collectInMemoryOfflineTurkishCandidates(
+              trimmedQuery,
+              offlineDictionary.getEntriesForExport(),
+              posFilter,
+              prepCardWordSet,
+              hydrateEntry,
+              MAX_OFFLINE_TR_RAW_SCAN_RECORDS
+            )
+          : [];
 
       const trGrouped = buildTurkishGroupedResults(
         trimmedQuery,
@@ -1539,20 +1540,41 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
       );
     });
 
-    // Case (a): Tier 1 has a case-insensitive exact match -> suppress Tier 2 completely; exact=100pts #1, startsWith=80pts
+    // Helper: Collect deduplicated Tier 2 (offlineDictionary) EN->TR matches ONLY when query length >= 2
+    const collectDeduplicatedOfflineEnglish = (existingEntries: WordEntry[]): WordEntry[] => {
+      if (!canUseOfflineDict || trimmedQuery.length < 2) return [];
+      const existingKeys = new Set<string>();
+      for (let i = 0; i < existingEntries.length; i++) {
+        const key = (existingEntries[i].word || '').trim().toLocaleLowerCase('en-US');
+        if (key) existingKeys.add(key);
+      }
+
+      const rawMatches = searchOfflineDictionaryEnglish(trimmedQuery, 50, prepCardWordSet)
+        .filter((item) => {
+          if (!matchesPartOfSpeechFilter(item, posFilter)) return false;
+          const key = (item.word || '').trim().toLocaleLowerCase('en-US');
+          return key !== '' && !existingKeys.has(key);
+        })
+        .map((entry) => hydrateEntry(entry));
+
+      return rawMatches.length > 0 ? rankEnglishResults(trimmedQuery, rawMatches) : [];
+    };
+
+    // Case (a): Tier 1 has a case-insensitive exact match -> keep Tier 1 at top & append deduplicated Tier 2 (length >= 2)
     if (hasTier1ExactEn) {
       const rankedPrepEn = rankEnglishResults(trimmedQuery, prepEnMatches);
+      const extraOfflineEn = collectDeduplicatedOfflineEnglish(rankedPrepEn);
       return {
         activeTier: 1 as const,
         prepMatches: rankedPrepEn,
-        offlineEnglishRows: [] as WordEntry[],
+        offlineEnglishRows: extraOfflineEn,
         offlineTurkishRows: [] as TurkishGroupedRow[],
         isFromOfflineDict: false,
         hasTier2ExactRecovery: false,
       };
     }
 
-    // Case (b): Tier 1 has NO exact match -> recover ONLY the single exact-matching record from in-memory Tier 2
+    // Case (b): Tier 1 has NO exact match -> recover single exact-matching record from in-memory Tier 2 if available
     const recoveredEnExactRaw = canUseOfflineDict
       ? findExactOfflineWordInMemory(trimmedQuery, prepCardWordSet)
       : null;
@@ -1566,10 +1588,11 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
       const combinedMatches = recoveredEnExact
         ? [recoveredEnExact, ...rankedPrepEn]
         : rankedPrepEn;
+      const extraOfflineEn = collectDeduplicatedOfflineEnglish(combinedMatches);
       return {
         activeTier: 1 as const,
         prepMatches: combinedMatches,
-        offlineEnglishRows: [] as WordEntry[],
+        offlineEnglishRows: extraOfflineEn,
         offlineTurkishRows: [] as TurkishGroupedRow[],
         isFromOfflineDict: false,
         hasTier2ExactRecovery: Boolean(recoveredEnExact),
@@ -1577,29 +1600,21 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
     }
 
     // Tier 1 has 0 matches at all:
-    // If Tier 2 has an exact in-memory match, show ONLY that exact record at index 0 (no partial Tier 2 noise)
+    // If Tier 2 has an exact in-memory match, put it at index 0 and append remaining deduplicated Tier 2 matches (length >= 2)
     if (recoveredEnExact) {
+      const extraOfflineEn = collectDeduplicatedOfflineEnglish([recoveredEnExact]);
       return {
         activeTier: 2 as const,
         prepMatches: [] as WordEntry[],
-        offlineEnglishRows: [recoveredEnExact],
+        offlineEnglishRows: [recoveredEnExact, ...extraOfflineEn],
         offlineTurkishRows: [] as TurkishGroupedRow[],
         isFromOfflineDict: true,
         hasTier2ExactRecovery: false,
       };
     }
 
-    // Otherwise (mid-typing a word absent from Tier 1): search Tier 2 prefix matches
-    const offlineEnMatches = canUseOfflineDict
-      ? searchOfflineDictionaryEnglish(trimmedQuery, 50, prepCardWordSet)
-          .filter((item) => matchesPartOfSpeechFilter(item, posFilter))
-          .map((entry) => hydrateEntry(entry))
-      : [];
-
-    const rankedOfflineEn =
-      offlineEnMatches.length > 0
-        ? rankEnglishResults(trimmedQuery, offlineEnMatches)
-        : [];
+    // Otherwise (mid-typing a word absent from Tier 1): search Tier 2 prefix matches (length >= 2)
+    const rankedOfflineEn = collectDeduplicatedOfflineEnglish([]);
 
     return {
       activeTier: (rankedOfflineEn.length > 0 ? 2 : 0) as 0 | 1 | 2,
@@ -1650,10 +1665,10 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
     });
   }, [isTier1Hit, offlineEnglishRows, offlineTurkishRows, searchQuery, effectiveDirection]);
 
-  // Tier 2 (+ optional Tier 3 Online fallback) EN->TR rows — NEVER populated when Tier 1 matches
+  // Tier 2 (+ optional Tier 3 Online fallback when Tier 1 has 0 hits) EN->TR rows
   const tier2EnglishFinalRows = useMemo(() => {
-    if (isTier1Hit || effectiveDirection !== 'en-tr') return [];
-    if (onlineResults.length > 0 && !hasExactLocalMatch) {
+    if (effectiveDirection !== 'en-tr') return [];
+    if (!isTier1Hit && onlineResults.length > 0 && !hasExactLocalMatch) {
       const hydratedOnline = onlineResults.map((entry) => hydrateEntry(entry));
       const onlineKeySet = new Set(
         hydratedOnline.map((w) => toTurkishLower(w.word.trim()))
@@ -1677,11 +1692,9 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
     ? manualHomographEntry
       ? 1
       : offlineTurkishRows.length
-    : isTier1Hit
-    ? prepMatches.length
     : effectiveDirection === 'tr-en'
     ? offlineTurkishRows.length
-    : tier2EnglishFinalRows.length;
+    : prepMatches.length + tier2EnglishFinalRows.length;
 
   // Offline Levenshtein "Bunu mu demek istediniz?" suggestions (EN->TR only when 0 matches)
   const didYouMeanSuggestions = useMemo(() => {
@@ -1930,17 +1943,7 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
     if (e.key === 'Enter') {
       e.preventDefault();
       if (activeRowIndex >= 0 && activeRowIndex < visibleCount) {
-        if (isTier1Hit) {
-          const card = prepMatches[activeRowIndex];
-          if (card) {
-            if (isFloatingOpen) {
-              selectWordFromDropdown(card);
-            } else {
-              openWordDetail(card);
-            }
-            return;
-          }
-        } else if (effectiveDirection === 'tr-en' || isHomographTrModeActive) {
+        if (effectiveDirection === 'tr-en' || isHomographTrModeActive) {
           const row = offlineTurkishRows[activeRowIndex];
           if (row && row.words[0]) {
             if (isFloatingOpen) {
@@ -1950,8 +1953,18 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
             }
             return;
           }
+        } else if (activeRowIndex < prepMatches.length) {
+          const card = prepMatches[activeRowIndex];
+          if (card) {
+            if (isFloatingOpen) {
+              selectWordFromDropdown(card);
+            } else {
+              openWordDetail(card);
+            }
+            return;
+          }
         } else {
-          const row = tier2EnglishFinalRows[activeRowIndex];
+          const row = tier2EnglishFinalRows[activeRowIndex - prepMatches.length];
           if (row) {
             if (isFloatingOpen) {
               selectWordFromDropdown(row);
@@ -2055,7 +2068,7 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
                   selectWordFromDropdown(item);
                 }
               }}
-              className={`px-3.5 sm:px-4 py-2.5 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+              className={`flex items-stretch transition-colors cursor-pointer ${
                 isDarkMode
                   ? isActiveRow
                     ? 'bg-[#0f172a]'
@@ -2065,54 +2078,61 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
                   : 'bg-[#ffffff] hover:bg-[#f8fafc]'
               }`}
             >
-              <div className="min-w-0 flex-1 space-y-0.5 text-left">
-                <div className="flex flex-wrap items-center gap-1.5">
+              {/* Left Column (~48%): English Word + Badges */}
+              <div
+                className={`flex-[1.08] min-w-0 border-r flex flex-wrap items-center content-center gap-x-1.5 gap-y-1 px-2.5 sm:px-3 py-2.5 text-left ${
+                  isDarkMode ? 'border-[#334155]' : 'border-[#e2e8f0]'
+                }`}
+              >
+                <span
+                  className={`text-sm sm:text-base font-bold font-['Outfit'] leading-snug break-words ${
+                    isDarkMode ? 'text-[#f8fafc]' : 'text-[#0f172a]'
+                  }`}
+                >
+                  {item.word}
+                </span>
+                {Array.isArray(item.variants) && item.variants.length > 0 && (
                   <span
-                    className={`text-sm sm:text-base font-bold font-['Outfit'] leading-snug break-words ${
-                      isDarkMode ? 'text-[#f8fafc]' : 'text-[#0f172a]'
+                    className={`text-[10px] font-medium px-1.5 py-0.5 rounded-md border leading-tight shrink-0 ${
+                      isDarkMode
+                        ? 'bg-[#0f172a] text-[#94a3b8] border-[#334155]'
+                        : 'bg-[#f8fafc] text-[#475569] border-[#cbd5e1]'
                     }`}
                   >
-                    {item.word}
+                    varyant: {item.variants.join(', ')}
                   </span>
-                  {Array.isArray(item.variants) && item.variants.length > 0 && (
-                    <span
-                      className={`text-[10px] font-medium px-1.5 py-0.5 rounded-md border leading-tight shrink-0 ${
-                        isDarkMode
-                          ? 'bg-[#0f172a] text-[#94a3b8] border-[#334155]'
-                          : 'bg-[#f8fafc] text-[#475569] border-[#cbd5e1]'
-                      }`}
-                    >
-                      varyant: {item.variants.join(', ')}
-                    </span>
-                  )}
-                  {isRecoveredOffline ? (
-                    <span
-                      className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md border leading-tight shrink-0 inline-flex items-center gap-1 ${
-                        isDarkMode
-                          ? 'bg-[#0f172a] text-[#e2e8f0] border-[#334155]'
-                          : 'bg-[#e2f0d9] text-[#0e2f0e] border-[#b4c6a6]'
-                      }`}
-                    >
-                      <BookOpen width={10} height={10} fill="none" stroke="currentColor" className="w-2.5 h-2.5" />
-                      <span>Genel Sözlük</span>
-                    </span>
-                  ) : (
-                    <span
-                      className={`text-[10px] font-bold uppercase px-1.5 py-0.5 rounded-md tracking-wide shrink-0 ${getCefrBadgeClass(
-                        item.cefrLevel
-                      )}`}
-                    >
-                      {item.cefrLevel}
-                    </span>
-                  )}
+                )}
+                {isRecoveredOffline ? (
                   <span
-                    className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md border leading-tight shrink-0 ${getPosBadgeClass(
-                      item.partOfSpeech
+                    className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md border leading-tight shrink-0 inline-flex items-center gap-1 ${
+                      isDarkMode
+                        ? 'bg-[#0f172a] text-[#e2e8f0] border-[#334155]'
+                        : 'bg-[#e2f0d9] text-[#0e2f0e] border-[#b4c6a6]'
+                    }`}
+                  >
+                    <BookOpen width={10} height={10} fill="none" stroke="currentColor" className="w-2.5 h-2.5" />
+                    <span>Genel Sözlük</span>
+                  </span>
+                ) : (
+                  <span
+                    className={`text-[10px] font-bold uppercase px-1.5 py-0.5 rounded-md tracking-wide shrink-0 ${getCefrBadgeClass(
+                      item.cefrLevel
                     )}`}
                   >
-                    {primaryPosTag}
+                    {item.cefrLevel}
                   </span>
-                </div>
+                )}
+                <span
+                  className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md border leading-tight shrink-0 ${getPosBadgeClass(
+                    item.partOfSpeech
+                  )}`}
+                >
+                  {primaryPosTag}
+                </span>
+              </div>
+
+              {/* Right Column (~52%): Turkish Meaning */}
+              <div className="flex-1 min-w-0 flex items-center px-2.5 sm:px-3 py-2.5 text-left">
                 <p
                   className={`text-xs sm:text-sm font-medium leading-snug break-words ${
                     isDarkMode ? 'text-[#cbd5e1]' : 'text-[#334155]'
@@ -2122,10 +2142,13 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
                 </p>
               </div>
 
-              <FavoriteHeartButton
-                isFavorite={Boolean(item.isFavorite)}
-                onToggle={() => onToggleFavorite(item.id, item)}
-              />
+              {/* Far Right: Fixed Favorite Heart */}
+              <div className="flex items-center shrink-0 pr-2.5 pl-1">
+                <FavoriteHeartButton
+                  isFavorite={Boolean(item.isFavorite)}
+                  onToggle={() => onToggleFavorite(item.id, item)}
+                />
+              </div>
             </div>
             {rowIdx === 0 && shouldShowHomographBanner && renderHomographPromptBanner(true)}
           </React.Fragment>
@@ -2623,7 +2646,12 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
   // Strictly rendered ONLY when Tier 1 (Hazırlık Kartları) returns 0 matches.
   // No redundant detail modal or chevron arrow: 1-tap pronunciation speaker beside English word,
   // generous right-column width for fluent 1-2 line Turkish meanings, and a single compact green + / ✓ button.
-  const renderSplitResultsTable = (maxRows: number, isFloating: boolean) => {
+  const renderSplitResultsTable = (
+    maxRows: number,
+    isFloating: boolean,
+    rowIndexOffset = 0,
+    hideColumnHeader = false
+  ) => {
     const isTrTable = effectiveDirection === 'tr-en' || isHomographTrModeActive;
     const gridColsClass = isTrTable
       ? 'grid grid-cols-2'
@@ -2657,6 +2685,7 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
         )}
 
         {/* Table Column Header */}
+        {!hideColumnHeader && (
         <div
           className={`${gridColsClass} border-b ${
             isFloating ? 'sticky top-0 z-10' : ''
@@ -2687,6 +2716,7 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
             {isTrTable ? 'İngilizce Karşılıklar' : 'Türkçe Karşılık'}
           </div>
         </div>
+        )}
 
         {/* Table Rows */}
         {isTrTable ? (
@@ -2801,7 +2831,7 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
         ) : (
         <div>
           {tier2EnglishFinalRows.slice(0, maxRows).map((item, rowIdx) => {
-            const isActiveRow = activeRowIndex === rowIdx;
+            const isActiveRow = activeRowIndex === rowIndexOffset + rowIdx;
             const primaryPosTag = item.offlinePosLabel
               ? item.offlinePosLabel.split(',')[0].trim()
               : getPosTurkishLabel(item.partOfSpeech);
@@ -2908,7 +2938,7 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
                   />
                 </div>
                 </div>
-                {rowIdx === 0 && shouldShowHomographBanner && renderHomographPromptBanner(true)}
+                {rowIdx === 0 && !isTier1Hit && shouldShowHomographBanner && renderHomographPromptBanner(true)}
               </React.Fragment>
             );
           })}
@@ -3174,11 +3204,68 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
                     )
                   )}
                   <div className="overflow-y-auto overscroll-contain flex-1">
-                    {isHomographTrModeActive && manualHomographEntry
-                      ? renderManualHomographCard(manualHomographEntry, true)
-                      : isTier1Hit
-                      ? renderFloatingPrepCards(MAX_SUGGESTIONS)
-                      : renderSplitResultsTable(MAX_SUGGESTIONS, true)}
+                    {isHomographTrModeActive && manualHomographEntry ? (
+                      renderManualHomographCard(manualHomographEntry, true)
+                    ) : isHomographTrModeActive || effectiveDirection === 'tr-en' ? (
+                      renderSplitResultsTable(MAX_SUGGESTIONS, true)
+                    ) : (
+                      (() => {
+                        const floatingPrepLimit = Math.min(prepMatches.length, MAX_SUGGESTIONS);
+                        const floatingOfflineLimit = Math.max(
+                          0,
+                          MAX_SUGGESTIONS - floatingPrepLimit
+                        );
+                        const hasFloatingOffline =
+                          floatingOfflineLimit > 0 && tier2EnglishFinalRows.length > 0;
+
+                        return (
+                          <>
+                            {floatingPrepLimit > 0 && renderFloatingPrepCards(floatingPrepLimit)}
+                            {hasFloatingOffline && (
+                              <>
+                                {floatingPrepLimit > 0 && (
+                                  <div
+                                    className={`px-3.5 sm:px-4 py-2 border-y flex items-center justify-between ${
+                                      isDarkMode
+                                        ? 'bg-[#0f172a] border-[#334155]'
+                                        : 'bg-[#f8fafc] border-[#cbd5e1]'
+                                    }`}
+                                  >
+                                    <span
+                                      className={`inline-flex items-center gap-1.5 text-[11px] font-extrabold tracking-wide ${
+                                        isDarkMode ? 'text-[#6ee7b7]' : 'text-[#15803d]'
+                                      }`}
+                                    >
+                                      <BookOpen
+                                        width={13}
+                                        height={13}
+                                        fill="none"
+                                        stroke="currentColor"
+                                        className="w-3.5 h-3.5"
+                                      />
+                                      <span>Çevrimdışı Sözlük</span>
+                                    </span>
+                                    <span
+                                      className={`text-[11px] font-semibold ${
+                                        isDarkMode ? 'text-[#94a3b8]' : 'text-[#475569]'
+                                      }`}
+                                    >
+                                      {tier2EnglishFinalRows.length} sonuç
+                                    </span>
+                                  </div>
+                                )}
+                                {renderSplitResultsTable(
+                                  floatingOfflineLimit,
+                                  true,
+                                  floatingPrepLimit,
+                                  floatingPrepLimit > 0
+                                )}
+                              </>
+                            )}
+                          </>
+                        );
+                      })()
+                    )}
                   </div>
                   <div
                     className={`px-3.5 py-2 border-t flex items-center justify-between gap-2 shrink-0 ${
@@ -3192,7 +3279,9 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
                         isDarkMode ? 'text-[#94a3b8]' : 'text-[#475569]'
                       }`}
                     >
-                      {isTier1Hit && !hasTier2ExactRecovery
+                      {isTier1Hit && tier2EnglishFinalRows.length > 0
+                        ? `${totalResultCount} sonuç (${prepMatches.length} kart + ${tier2EnglishFinalRows.length} çevrimdışı)`
+                        : isTier1Hit && !hasTier2ExactRecovery
                         ? `${totalResultCount} hazırlık kartı bulundu`
                         : `${totalResultCount} sonuç bulundu`}
                     </span>
@@ -3758,7 +3847,7 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
         )
       ) : (
         <>
-          {/* Strict if / else Display: Homograph TR->EN | Tier 1 Prep Cards ONLY | Tier 2 Offline Dictionary Table ONLY */}
+          {/* Combined Display: Homograph TR->EN | TR->EN Unified Table | EN->TR Tier 1 Prep Cards + Deduplicated Tier 2 Offline Table */}
           {isHomographTrModeActive ? (
             <div className="space-y-2.5">
               {renderHomographReturnBar(false)}
@@ -3766,24 +3855,81 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
                 ? renderManualHomographCard(manualHomographEntry, false)
                 : renderSplitResultsTable(visibleBatchCount, false)}
             </div>
-          ) : isTier1Hit ? (
-            renderPrepCardsList(visibleBatchCount)
+          ) : effectiveDirection === 'tr-en' ? (
+            renderSplitResultsTable(visibleBatchCount, false)
           ) : (
-            <div className="space-y-2.5">
-              {isFromOfflineDict && (
-                <div
-                  className={`rounded-2xl px-4 py-2.5 border flex items-center gap-2 text-xs sm:text-sm font-semibold ${
-                    isDarkMode
-                      ? 'bg-[#022c22] border-[#065f46] text-[#6ee7b7]'
-                      : 'bg-[#f3f9ef] border-[#b4c6a6] text-[#15803d]'
-                  }`}
-                >
-                  <BookOpen width={15} height={15} fill="none" stroke="currentColor" className="w-4 h-4 shrink-0" />
-                  <span>Hazırlık kartlarında bulunamadı, Çevrimdışı Sözlük üzerinden sonuç gösteriliyor</span>
+            (() => {
+              const visiblePrepCount = Math.min(prepMatches.length, visibleBatchCount);
+              const visibleOfflineCount = Math.max(0, visibleBatchCount - visiblePrepCount);
+
+              return (
+                <div className="space-y-4">
+                  {visiblePrepCount > 0 && renderPrepCardsList(visiblePrepCount)}
+
+                  {visibleOfflineCount > 0 && tier2EnglishFinalRows.length > 0 && (
+                    <div
+                      className={
+                        prepMatches.length > 0
+                          ? `pt-3 border-t space-y-2.5 ${
+                              isDarkMode ? 'border-[#334155]' : 'border-[#cbd5e1]'
+                            }`
+                          : 'space-y-2.5'
+                      }
+                    >
+                      {prepMatches.length === 0 && isFromOfflineDict ? (
+                        <div
+                          className={`rounded-2xl px-4 py-2.5 border flex items-center gap-2 text-xs sm:text-sm font-semibold ${
+                            isDarkMode
+                              ? 'bg-[#022c22] border-[#065f46] text-[#6ee7b7]'
+                              : 'bg-[#f3f9ef] border-[#b4c6a6] text-[#15803d]'
+                          }`}
+                        >
+                          <BookOpen
+                            width={15}
+                            height={15}
+                            fill="none"
+                            stroke="currentColor"
+                            className="w-4 h-4 shrink-0"
+                          />
+                          <span>
+                            Hazırlık kartlarında bulunamadı, Çevrimdışı Sözlük üzerinden sonuç gösteriliyor
+                          </span>
+                        </div>
+                      ) : (
+                        prepMatches.length > 0 && (
+                          <div
+                            className={`rounded-2xl px-4 py-2 border flex items-center justify-between gap-2 text-xs font-bold ${
+                              isDarkMode
+                                ? 'bg-[#0f172a] border-[#334155] text-[#6ee7b7]'
+                                : 'bg-[#f8fafc] border-[#cbd5e1] text-[#15803d]'
+                            }`}
+                          >
+                            <span className="inline-flex items-center gap-1.5 tracking-wide">
+                              <BookOpen
+                                width={14}
+                                height={14}
+                                fill="none"
+                                stroke="currentColor"
+                                className="w-3.5 h-3.5 shrink-0"
+                              />
+                              <span>Çevrimdışı Sözlük</span>
+                            </span>
+                            <span
+                              className={`text-[11px] font-semibold ${
+                                isDarkMode ? 'text-[#94a3b8]' : 'text-[#475569]'
+                              }`}
+                            >
+                              {tier2EnglishFinalRows.length} sonuç
+                            </span>
+                          </div>
+                        )
+                      )}
+                      {renderSplitResultsTable(visibleOfflineCount, false, visiblePrepCount)}
+                    </div>
+                  )}
                 </div>
-              )}
-              {renderSplitResultsTable(visibleBatchCount, false)}
-            </div>
+              );
+            })()
           )}
 
           {totalResultCount > visibleBatchCount && (

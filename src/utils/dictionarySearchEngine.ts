@@ -6,7 +6,7 @@ import {
   extractTurkishTokens,
   getWordSearchIndex,
 } from './turkishSearch';
-import { offlineDictionary } from '../data/offlineDictionaryLoader';
+import { offlineDictionary, PREP_CARD_WORD_SET } from '../data/offlineDictionaryLoader';
 
 export type SearchDirection = 'en-tr' | 'tr-en';
 
@@ -28,10 +28,81 @@ function stripLeadingParenthetical(text: string): string {
 }
 
 /**
+ * Fast, low-allocation check: does `meaningRaw` contain a comma/semicolon-separated
+ * Turkish sense (outside parentheses) that EXACTLY matches `queryTrLower` (===)?
+ * Mirrors splitTurkishSensesOutsideParens + stripLeadingParenthetical + toTurkishLower
+ * without allocating intermediate arrays or running regexes on non-matching pieces.
+ */
+function hasExactTurkishPieceMatch(
+  meaningRaw: string,
+  queryTrLower: string,
+  hasSpaceInQuery: boolean
+): boolean {
+  if (!meaningRaw || !queryTrLower) return false;
+  const qLen = queryTrLower.length;
+  const len = meaningRaw.length;
+  let start = 0;
+  let depth = 0;
+
+  for (let i = 0; i <= len; i++) {
+    const isEnd = i === len;
+    if (!isEnd) {
+      const ch = meaningRaw.charCodeAt(i);
+      if (ch === 40) {
+        // '('
+        depth++;
+        continue;
+      }
+      if (ch === 41) {
+        // ')'
+        if (depth > 0) depth--;
+        continue;
+      }
+      if (depth !== 0 || (ch !== 44 && ch !== 59)) {
+        // ',' = 44, ';' = 59
+        continue;
+      }
+    }
+
+    let s = start;
+    let e = i;
+    while (s < e && meaningRaw.charCodeAt(s) <= 32) s++;
+    while (e > s && meaningRaw.charCodeAt(e - 1) <= 32) e--;
+
+    if (e > s) {
+      const pieceLen = e - s;
+      const startsWithParen = meaningRaw.charCodeAt(s) === 40;
+      if (
+        pieceLen >= qLen &&
+        (startsWithParen || hasSpaceInQuery || pieceLen <= qLen + 2)
+      ) {
+        const rawSlice = meaningRaw.slice(s, e);
+        const normalizedPiece = hasSpaceInQuery
+          ? rawSlice.replace(/\s+/g, ' ')
+          : rawSlice;
+        const pieceLower = toTurkishLower(normalizedPiece);
+        if (pieceLower === queryTrLower) {
+          return true;
+        }
+        if (startsWithParen && stripLeadingParenthetical(pieceLower) === queryTrLower) {
+          return true;
+        }
+      }
+    }
+
+    start = i + 1;
+  }
+
+  return false;
+}
+
+/**
  * Auto-detects search direction according to rules:
  * (a) Contains Turkish-specific characters (ç, ğ, ı, İ, ö, ş, ü) -> 'tr-en'
- * (b) No English headword starts with query, while at least one Turkish meaning starts with query -> 'tr-en'
- * (c) Otherwise -> 'en-tr'
+ * (b) Exact English headword match (===, en-US lowercase) in Tier 1 or Tier 2 -> 'en-tr'
+ * (c) Query length >= 2 and NO exact English match: exact Turkish meaning piece (===, outside parens)
+ *     in Tier 1 or Tier 2 -> 'tr-en' (evaluated BEFORE English prefix early return)
+ * (d) Otherwise: English prefix match -> 'en-tr', else Turkish match -> 'tr-en', else 'en-tr'
  */
 export function detectSearchDirection(
   rawQuery: string,
@@ -46,23 +117,74 @@ export function detectSearchDirection(
     return 'tr-en';
   }
 
+  const queryEnLower = trimmed.toLocaleLowerCase('en-US');
   const queryTrLower = toTurkishLower(trimmed);
   const normQuery = normalizeForSearch(trimmed);
   if (!normQuery) return 'en-tr';
 
-  // Rule (b): Check if any English headword starts with query in Prep Cards or Offline Dictionary
+  // Rule (b): Exact English headword match (===, en-US lowercase) in Tier 1 or Tier 2 -> 'en-tr'
+  // Also tracks Tier 1 English prefix match in the same pass to avoid scanning prepCardWords twice.
   let hasEnPrefix = false;
   for (let i = 0; i < prepCardWords.length; i++) {
-    const idx = getWordSearchIndex(prepCardWords[i]);
-    if (
-      idx.wordNorm.startsWith(normQuery) ||
-      idx.variantNorms.some((vn) => vn.startsWith(normQuery))
-    ) {
-      hasEnPrefix = true;
-      break;
+    const entry = prepCardWords[i];
+    const itemEnLower = (entry.word || '').trim().toLocaleLowerCase('en-US');
+    if (itemEnLower === queryEnLower) {
+      return 'en-tr';
+    }
+    if (Array.isArray(entry.variants) && entry.variants.length > 0) {
+      for (let v = 0; v < entry.variants.length; v++) {
+        if ((entry.variants[v] || '').trim().toLocaleLowerCase('en-US') === queryEnLower) {
+          return 'en-tr';
+        }
+      }
+    }
+    if (!hasEnPrefix) {
+      const idx = getWordSearchIndex(entry);
+      if (
+        idx.wordNorm.startsWith(normQuery) ||
+        idx.variantNorms.some((vn) => vn.startsWith(normQuery))
+      ) {
+        hasEnPrefix = true;
+      }
     }
   }
 
+  const exactOfflineEn = offlineDictionary.findExactInMemory(trimmed, prepCardWordSet);
+  if (
+    exactOfflineEn &&
+    (exactOfflineEn.word || '').trim().toLocaleLowerCase('en-US') === queryEnLower
+  ) {
+    return 'en-tr';
+  }
+
+  // Rule (c): No exact English match & query length >= 2 -> check exact Turkish meaning piece (===)
+  // before falling into English prefix early return (handles e.g. "et" -> "meat" instead of "ethical")
+  if (trimmed.length >= 2 && queryTrLower) {
+    const hasSpaceInQuery = queryTrLower.includes(' ');
+
+    // 1. Scan Tier 1 (prepCardWords) first for instant hits on common words
+    for (let i = 0; i < prepCardWords.length; i++) {
+      const entry = prepCardWords[i];
+      const idx = getWordSearchIndex(entry);
+      if (!idx.meaningLower.includes(queryTrLower)) continue;
+      const meaningRaw = (entry.trMeaning || entry.meaning || '').trim();
+      if (hasExactTurkishPieceMatch(meaningRaw, queryTrLower, hasSpaceInQuery)) {
+        return 'tr-en';
+      }
+    }
+
+    // 2. Scan in-memory Tier 2 (offlineDictionary) with early exit on first exact match
+    const offlineEntries = offlineDictionary.getEntriesForExport();
+    for (let i = 0; i < offlineEntries.length; i++) {
+      const entry = offlineEntries[i];
+      if (PREP_CARD_WORD_SET.has(entry.wLower) || prepCardWordSet.has(entry.wLower)) continue;
+      if (hasExactTurkishPieceMatch(entry.t, queryTrLower, hasSpaceInQuery)) {
+        return 'tr-en';
+      }
+    }
+  }
+
+  // Rule (d): Fallback to existing English prefix ('en-tr') and Turkish match ('tr-en') rules
   if (!hasEnPrefix && offlineDictionary.hasEnglishPrefixMatch(trimmed, prepCardWordSet)) {
     hasEnPrefix = true;
   }
