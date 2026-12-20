@@ -16,6 +16,7 @@ import confetti from 'canvas-confetti';
 import { WordEntry, WordStatus } from '../types';
 import { speakText } from '../utils/textToSpeech';
 import { getCefrBadgeClass } from '../utils/themeBadges';
+import { ReportFlagButton, buildReportWordPayload } from './ReportWordModal';
 
 interface ProgressViewProps {
   words: WordEntry[];
@@ -464,46 +465,52 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                   </div>
                 </div>
 
-                {/* Status Action / Toggle Button */}
-                {filterStatus === 'ogrenildi' ? (
-                  <button
-                    type="button"
-                    onClick={() => onUpdateStatus(word.id, 'calisiliyor')}
-                    className="px-2.5 py-1 rounded-lg text-xs font-semibold border flex items-center gap-1.5 shrink-0 transition-all bg-[#fff1f2] hover:bg-[#ffe4e6] text-[#be123c] dark:bg-[#4c0519] dark:hover:bg-[#881337] dark:text-[#fda4af] border-[#fecdd3] dark:border-[#881337] cursor-pointer active:scale-95 shadow-2xs"
-                    title="Öğrenildi listesinden çıkar ve tekrar çalışma havuzuna al"
-                  >
-                    <X width={14} height={14} fill="none" stroke="#e11d48" className="w-3.5 h-3.5" />
-                    <span>Listeden Çıkar</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onUpdateStatus(
-                        word.id,
-                        word.status === 'ogrenildi' ? 'calisiliyor' : 'ogrenildi'
-                      )
-                    }
-                    className={`px-2.5 py-1 rounded-lg text-xs font-medium border flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer ${
-                      word.status === 'ogrenildi'
-                        ? 'bg-[#ecfdf5] dark:bg-[#022c22] text-[#15803d] dark:text-[#6ee7b7] border-[#a7f3d0] dark:border-[#065f46]'
-                        : 'bg-[#fffbeb] dark:bg-[#451a03] text-[#b45309] dark:text-[#fcd34d] border-[#fde68a] dark:border-[#92400e]'
-                    }`}
-                    title="Durumu değiştir"
-                  >
-                    {word.status === 'ogrenildi' ? (
-                      <>
-                        <CheckCircle2 width={14} height={14} fill="none" stroke="#16a34a" className="w-3.5 h-3.5" />
-                        <span>Öğrenildi</span>
-                      </>
-                    ) : (
-                      <>
-                        <Clock width={14} height={14} fill="none" stroke="#d97706" className="w-3.5 h-3.5" />
-                        <span>Çalışılıyor</span>
-                      </>
-                    )}
-                  </button>
-                )}
+                {/* Status Action / Toggle & Report Flag Buttons */}
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <ReportFlagButton
+                    payload={buildReportWordPayload(word, 'Gelişim Tablosu')}
+                    size="sm"
+                  />
+                  {filterStatus === 'ogrenildi' ? (
+                    <button
+                      type="button"
+                      onClick={() => onUpdateStatus(word.id, 'calisiliyor')}
+                      className="px-2.5 py-1 rounded-lg text-xs font-semibold border flex items-center gap-1.5 shrink-0 transition-all bg-[#fff1f2] hover:bg-[#ffe4e6] text-[#be123c] dark:bg-[#4c0519] dark:hover:bg-[#881337] dark:text-[#fda4af] border-[#fecdd3] dark:border-[#881337] cursor-pointer active:scale-95 shadow-2xs"
+                      title="Öğrenildi listesinden çıkar ve tekrar çalışma havuzuna al"
+                    >
+                      <X width={14} height={14} fill="none" stroke="#e11d48" className="w-3.5 h-3.5" />
+                      <span>Listeden Çıkar</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateStatus(
+                          word.id,
+                          word.status === 'ogrenildi' ? 'calisiliyor' : 'ogrenildi'
+                        )
+                      }
+                      className={`px-2.5 py-1 rounded-lg text-xs font-medium border flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer ${
+                        word.status === 'ogrenildi'
+                          ? 'bg-[#ecfdf5] dark:bg-[#022c22] text-[#15803d] dark:text-[#6ee7b7] border-[#a7f3d0] dark:border-[#065f46]'
+                          : 'bg-[#fffbeb] dark:bg-[#451a03] text-[#b45309] dark:text-[#fcd34d] border-[#fde68a] dark:border-[#92400e]'
+                      }`}
+                      title="Durumu değiştir"
+                    >
+                      {word.status === 'ogrenildi' ? (
+                        <>
+                          <CheckCircle2 width={14} height={14} fill="none" stroke="#16a34a" className="w-3.5 h-3.5" />
+                          <span>Öğrenildi</span>
+                        </>
+                      ) : (
+                        <>
+                          <Clock width={14} height={14} fill="none" stroke="#d97706" className="w-3.5 h-3.5" />
+                          <span>Çalışılıyor</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+                </div>
               </div>
             ))
           )}

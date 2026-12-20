@@ -15,6 +15,7 @@ import {
 import { WordEntry, PartOfSpeech, CefrLevel, WordStatus } from '../types';
 import { VerbConjugationBadge } from '../utils/verbConjugation';
 import { FavoriteHeartButton } from './FavoriteHeartButton';
+import { ReportFlagButton, buildReportWordPayload } from './ReportWordModal';
 import { ProgressView } from './ProgressView';
 import { registerBackHandler, notifyOverlayOpened } from '../utils/backButtonGuard';
 
@@ -600,11 +601,17 @@ export const FavoritesView: React.FC<FavoritesViewProps> = ({
                     )}
                   </div>
 
-                  {/* Heart (Defterim) Remove Button */}
-                  <FavoriteHeartButton
-                    isFavorite={true}
-                    onToggle={() => onToggleFavorite(item.id)}
-                  />
+                  {/* Report Flag & Heart (Defterim) Remove Buttons */}
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <ReportFlagButton
+                      payload={buildReportWordPayload(item, 'Defterim')}
+                      size="md"
+                    />
+                    <FavoriteHeartButton
+                      isFavorite={true}
+                      onToggle={() => onToggleFavorite(item.id)}
+                    />
+                  </div>
                 </div>
 
                 {/* Turkish Meaning - Tap to Expand in place */}

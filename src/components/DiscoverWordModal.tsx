@@ -3,6 +3,7 @@ import { Sparkles, Volume2, X } from 'lucide-react';
 import { WordEntry } from '../types';
 import { getCefrBadgeClass, getPosBadgeClass, getPosTurkishLabel } from '../utils/themeBadges';
 import { speakText } from '../utils/textToSpeech';
+import { ReportFlagButton, buildReportWordPayload } from './ReportWordModal';
 
 interface DiscoverWordModalProps {
   isOpen: boolean;
@@ -169,6 +170,10 @@ export const DiscoverWordModal: React.FC<DiscoverWordModalProps> = ({
                 className="w-4.5 h-4.5"
               />
             </button>
+            <ReportFlagButton
+              payload={buildReportWordPayload(word, 'Yeni Kelime Keşfet')}
+              size="md"
+            />
           </div>
 
           {/* Turkish Meaning */}

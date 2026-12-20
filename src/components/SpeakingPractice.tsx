@@ -18,6 +18,7 @@ import {
   PronunciationResult
 } from '../utils/speechRecognition';
 import { getCefrBadgeClass, getPosBadgeClass, getPosTurkishLabel } from '../utils/themeBadges';
+import { ReportFlagButton, buildReportWordPayload } from './ReportWordModal';
 import confetti from 'canvas-confetti';
 
 interface SpeakingPracticeProps {
@@ -234,15 +235,21 @@ export const SpeakingPractice: React.FC<SpeakingPracticeProps> = ({
               {currentWord.word}
             </h2>
           </div>
-          {/* ENGLISH audio button */}
-          <button
-            type="button"
-            onClick={() => handleListenSample(currentWord.word)}
-            className="p-2 rounded-xl bg-[#ecfdf5] dark:bg-[#064e3b] text-[#16a34a] dark:text-[#34d399] hover:bg-[#d1fae5] transition-colors cursor-pointer"
-            title="İngilizce kelimeyi dinle"
-          >
-            <Volume2 width={20} height={20} fill="none" stroke="#16a34a" className="w-5 h-5 dark:stroke-[#34d399]" />
-          </button>
+          {/* ENGLISH audio & Report Flag buttons */}
+          <div className="flex items-center gap-2 shrink-0">
+            <ReportFlagButton
+              payload={buildReportWordPayload(currentWord, 'Telaffuz & Konuşma')}
+              size="md"
+            />
+            <button
+              type="button"
+              onClick={() => handleListenSample(currentWord.word)}
+              className="p-2 rounded-xl bg-[#ecfdf5] dark:bg-[#064e3b] text-[#16a34a] dark:text-[#34d399] hover:bg-[#d1fae5] transition-colors cursor-pointer"
+              title="İngilizce kelimeyi dinle"
+            >
+              <Volume2 width={20} height={20} fill="none" stroke="#16a34a" className="w-5 h-5 dark:stroke-[#34d399]" />
+            </button>
+          </div>
         </div>
 
         {/* Target Sentence or Word Box */}

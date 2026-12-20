@@ -38,6 +38,7 @@ import {
 } from '../data/exerciseGenerator';
 import { speakText } from '../utils/textToSpeech';
 import { FavoriteHeartButton } from './FavoriteHeartButton';
+import { ReportFlagButton, buildReportWordPayload } from './ReportWordModal';
 
 interface ExercisesViewProps {
   words: WordEntry[];
@@ -683,6 +684,12 @@ export const ExercisesView: React.FC<ExercisesViewProps> = ({
                     <span className="hidden sm:inline">Yanlış</span>
                   </span>
                 )}
+                {isAnswered && (
+                  <ReportFlagButton
+                    payload={buildReportWordPayload(opt.wordEntry, 'Alıştırmalar')}
+                    size="sm"
+                  />
+                )}
                 {isAnswered && renderNotebookToggle(opt.wordEntry, true)}
               </div>
             </div>
@@ -947,6 +954,10 @@ export const ExercisesView: React.FC<ExercisesViewProps> = ({
                 </div>
 
                 <div className="flex items-center gap-1.5 self-end sm:self-auto shrink-0">
+                  <ReportFlagButton
+                    payload={buildReportWordPayload(item.word, 'Alıştırmalar Özeti')}
+                    size="sm"
+                  />
                   {renderNotebookToggle(item.word, true)}
                   {item.secondaryWord && renderNotebookToggle(item.secondaryWord, true)}
                 </div>
@@ -1103,14 +1114,20 @@ export const ExercisesView: React.FC<ExercisesViewProps> = ({
                   </span>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => speakText(currentQ.targetWord.word, 'en-US', 0.92)}
-                  className="text-xs font-semibold text-[#0E2F0E] dark:text-[#F8FAFC] inline-flex items-center gap-1 hover:underline cursor-pointer"
-                >
-                  <Volume2 width={14} height={14} fill="none" stroke="currentColor" className="w-3.5 h-3.5" />
-                  <span>{currentQ.targetWord.word}</span>
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => speakText(currentQ.targetWord.word, 'en-US', 0.92)}
+                    className="text-xs font-semibold text-[#0E2F0E] dark:text-[#F8FAFC] inline-flex items-center gap-1 hover:underline cursor-pointer"
+                  >
+                    <Volume2 width={14} height={14} fill="none" stroke="currentColor" className="w-3.5 h-3.5" />
+                    <span>{currentQ.targetWord.word}</span>
+                  </button>
+                  <ReportFlagButton
+                    payload={buildReportWordPayload(currentQ.targetWord, 'Çoktan Seçmeli')}
+                    size="sm"
+                  />
+                </div>
               </div>
 
               {/* Turkish Meaning */}
@@ -1395,14 +1412,20 @@ export const ExercisesView: React.FC<ExercisesViewProps> = ({
                   </span>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => speakText(activeBlank.targetWord.word, 'en-US', 0.92)}
-                  className="text-xs font-semibold text-[#0f172a] dark:text-[#f8fafc] inline-flex items-center gap-1 hover:text-[#16a34a] cursor-pointer"
-                >
-                  <Volume2 width={14} height={14} fill="none" stroke="currentColor" className="w-3.5 h-3.5" />
-                  <span>{activeBlank.targetWord.word}</span>
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => speakText(activeBlank.targetWord.word, 'en-US', 0.92)}
+                    className="text-xs font-semibold text-[#0f172a] dark:text-[#f8fafc] inline-flex items-center gap-1 hover:text-[#16a34a] cursor-pointer"
+                  >
+                    <Volume2 width={14} height={14} fill="none" stroke="currentColor" className="w-3.5 h-3.5" />
+                    <span>{activeBlank.targetWord.word}</span>
+                  </button>
+                  <ReportFlagButton
+                    payload={buildReportWordPayload(activeBlank.targetWord, 'Cloze Test')}
+                    size="sm"
+                  />
+                </div>
               </div>
 
               <p className="text-xs sm:text-sm text-[#334155] dark:text-[#e2e8f0] leading-relaxed">
@@ -1510,7 +1533,13 @@ export const ExercisesView: React.FC<ExercisesViewProps> = ({
               Eş Anlamlılar · {currentQ.cefrLabel} ·{' '}
               {getPosTurkishName(currentQ.promptWord.partOfSpeech || currentQ.promptWord.type)}
             </span>
-            {renderNotebookToggle(currentQ.promptWord, true)}
+            <div className="flex items-center gap-1.5 shrink-0">
+              <ReportFlagButton
+                payload={buildReportWordPayload(currentQ.promptWord, 'Eş Anlamlılar')}
+                size="sm"
+              />
+              {renderNotebookToggle(currentQ.promptWord, true)}
+            </div>
           </div>
 
           <div className="p-5 rounded-2xl bg-[#f8fafc] dark:bg-[#0f172a] border border-[#e2e8f0] dark:border-[#334155] space-y-2 text-center">

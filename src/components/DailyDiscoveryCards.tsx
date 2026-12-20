@@ -16,6 +16,7 @@ import {
 } from '../data/dailyDiscoveryData';
 import { speakText } from '../utils/textToSpeech';
 import { FavoriteHeartButton } from './FavoriteHeartButton';
+import { ReportFlagButton } from './ReportWordModal';
 
 interface DailyDiscoveryCardsProps {
   words: WordEntry[];
@@ -373,6 +374,14 @@ export const DailyDiscoveryCards: React.FC<DailyDiscoveryCardsProps> = ({
             >
               <Volume2 width={14} height={14} fill="none" stroke="currentColor" className="w-3.5 h-3.5" />
             </button>
+            <ReportFlagButton
+              payload={{
+                word: todayExpression.en,
+                meaning: todayExpression.tr,
+                source: 'Günün İfadesi',
+              }}
+              size="sm"
+            />
           </div>
           <p
             className={`text-xs sm:text-sm font-semibold leading-snug ${
@@ -492,6 +501,15 @@ export const DailyDiscoveryCards: React.FC<DailyDiscoveryCardsProps> = ({
             >
               <Volume2 width={14} height={14} fill="none" stroke="currentColor" className="w-3.5 h-3.5" />
             </button>
+            <ReportFlagButton
+              payload={{
+                word: todayPhrasal.word,
+                meaning: todayPhrasal.tr,
+                partOfSpeech: 'Phrasal Verb',
+                source: "Günün Phrasal Verb'ü",
+              }}
+              size="sm"
+            />
           </div>
           <p
             className={`text-xs sm:text-sm font-semibold leading-snug ${
@@ -669,6 +687,14 @@ export const DailyDiscoveryCards: React.FC<DailyDiscoveryCardsProps> = ({
                   </div>
 
                   <div className="flex items-center gap-1 shrink-0">
+                    <ReportFlagButton
+                      payload={{
+                        word: row.word,
+                        meaning: row.tr,
+                        source: 'Sık Karıştırılan Kelimeler',
+                      }}
+                      size="sm"
+                    />
                     <FavoriteHeartButton
                       isFavorite={row.isSaved}
                       onToggle={(e) =>

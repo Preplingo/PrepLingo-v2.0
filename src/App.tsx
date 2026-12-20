@@ -12,6 +12,7 @@ import { ExercisesView } from './components/ExercisesView';
 import { AddWordModal } from './components/AddWordModal';
 import { AboutModal } from './components/AboutModal';
 import { DiscoverWordModal } from './components/DiscoverWordModal';
+import { ReportWordModal } from './components/ReportWordModal';
 import { SplashScreen } from './components/SplashScreen';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { Heart, CheckCircle2 } from 'lucide-react';
@@ -1493,6 +1494,9 @@ export default function App() {
         onAddToNotebook={handleDiscoverAddToNotebook}
         onClose={() => setIsDiscoverOpen(false)}
       />
+
+      {/* Centralized Word Error Report Modal */}
+      <ReportWordModal />
 
       {/* 1-second bottom-center Defterim toggle Toast Notification */}
       {favoriteToast && (

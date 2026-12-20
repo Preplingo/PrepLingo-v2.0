@@ -25,6 +25,7 @@ import { speakText } from '../utils/textToSpeech';
 import { getCefrBadgeClass } from '../utils/themeBadges';
 import { registerBackHandler } from '../utils/backButtonGuard';
 import { FavoriteHeartButton } from './FavoriteHeartButton';
+import { ReportFlagButton, buildReportWordPayload } from './ReportWordModal';
 import confetti from 'canvas-confetti';
 
 export type DeckFilter = 'all' | 'a1-a2' | 'b1-b2' | 'favorites';
@@ -1768,7 +1769,11 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
                               </div>
                             </div>
 
-                            <div className="shrink-0">
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <ReportFlagButton
+                                payload={buildReportWordPayload(word, 'Kelime Eşleştirme Özeti')}
+                                size="sm"
+                              />
                               <FavoriteHeartButton
                                 isFavorite={
                                   onToggleFavorite
@@ -1851,7 +1856,11 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
                               </div>
                             </div>
 
-                            <div className="shrink-0">
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <ReportFlagButton
+                                payload={buildReportWordPayload(word, 'Kelime Eşleştirme Özeti')}
+                                size="sm"
+                              />
                               <FavoriteHeartButton
                                 isFavorite={
                                   onToggleFavorite

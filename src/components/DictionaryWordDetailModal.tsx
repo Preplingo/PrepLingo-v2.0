@@ -14,6 +14,7 @@ import { speakText } from '../utils/textToSpeech';
 import { getCefrBadgeClass, getPosBadgeClass, getPosTurkishLabel } from '../utils/themeBadges';
 import { VerbConjugationBadge } from '../utils/verbConjugation';
 import { FavoriteHeartButton } from './FavoriteHeartButton';
+import { ReportFlagButton, buildReportWordPayload } from './ReportWordModal';
 
 const extractBulletItems = (text: string): string[] | null => {
   if (!text || !text.includes('•')) return null;
@@ -331,11 +332,17 @@ export const DictionaryWordDetailModal: React.FC<DictionaryWordDetailModalProps>
               )}
             </div>
 
-            {/* Favorite Heart Toggle Button */}
-            <FavoriteHeartButton
-              isFavorite={Boolean(word.isFavorite)}
-              onToggle={() => onToggleFavorite(word.id, word)}
-            />
+            {/* Report Flag & Favorite Heart Toggle Buttons */}
+            <div className="flex items-center gap-1.5 shrink-0">
+              <ReportFlagButton
+                payload={buildReportWordPayload(word)}
+                size="md"
+              />
+              <FavoriteHeartButton
+                isFavorite={Boolean(word.isFavorite)}
+                onToggle={() => onToggleFavorite(word.id, word)}
+              />
+            </div>
           </div>
 
           {/* Turkish Meanings Box */}

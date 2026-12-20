@@ -18,6 +18,7 @@ import { speakText } from '../utils/textToSpeech';
 import { getCefrBadgeClass, getPosBadgeClass, getPosTurkishLabel } from '../utils/themeBadges';
 import { VerbConjugationBadge } from '../utils/verbConjugation';
 import { FavoriteHeartButton } from './FavoriteHeartButton';
+import { ReportFlagButton, buildReportWordPayload } from './ReportWordModal';
 import confetti from 'canvas-confetti';
 
 interface FlashcardsViewProps {
@@ -379,10 +380,16 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
                           ? 'Çevrimiçi Sözlük'
                           : currentWord.cefrLevel}
                     </span>
-                    <FavoriteHeartButton
-                      isFavorite={Boolean(currentWord.isFavorite)}
-                      onToggle={() => onToggleFavorite(currentWord.id)}
-                    />
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <ReportFlagButton
+                        payload={buildReportWordPayload(currentWord, 'Kelime Kartları')}
+                        size="md"
+                      />
+                      <FavoriteHeartButton
+                        isFavorite={Boolean(currentWord.isFavorite)}
+                        onToggle={() => onToggleFavorite(currentWord.id)}
+                      />
+                    </div>
                   </div>
 
                   {/* Center: Word, Audio, Type */}
@@ -435,10 +442,16 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
                     <span className="font-bold uppercase tracking-wider">
                       {currentWord.word} · {currentWord.offlinePosLabel || getPosTurkishLabel(currentWord.partOfSpeech)}
                     </span>
-                    <FavoriteHeartButton
-                      isFavorite={Boolean(currentWord.isFavorite)}
-                      onToggle={() => onToggleFavorite(currentWord.id)}
-                    />
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <ReportFlagButton
+                        payload={buildReportWordPayload(currentWord, 'Kelime Kartları')}
+                        size="md"
+                      />
+                      <FavoriteHeartButton
+                        isFavorite={Boolean(currentWord.isFavorite)}
+                        onToggle={() => onToggleFavorite(currentWord.id)}
+                      />
+                    </div>
                   </div>
 
                   {/* Center: Meaning & Examples */}

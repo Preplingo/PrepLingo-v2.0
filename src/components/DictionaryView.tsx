@@ -44,6 +44,7 @@ import {
   SearchDirection,
   TurkishGroupedRow,
 } from '../utils/dictionarySearchEngine';
+import { ReportFlagButton, buildReportWordPayload } from './ReportWordModal';
 import { DailyDiscoveryCards } from './DailyDiscoveryCards';
 import { DictionaryWordDetailModal } from './DictionaryWordDetailModal';
 import { FavoriteHeartButton } from './FavoriteHeartButton';
@@ -2135,19 +2136,23 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
                 </div>
               </div>
 
-              {/* Right Column (~52%): Turkish Meaning Only */}
+              {/* Right Column (~52%): Turkish Meaning + Compact Report Flag */}
               <div
-                className={`min-w-0 flex items-center px-2.5 sm:px-3 ${
+                className={`min-w-0 flex items-center justify-between gap-1.5 px-2.5 sm:px-3 ${
                   isFloating ? 'py-2.5' : 'py-3'
                 } text-left`}
               >
                 <p
-                  className={`min-w-0 text-xs sm:text-sm font-medium leading-snug break-words ${
+                  className={`flex-1 min-w-0 text-xs sm:text-sm font-medium leading-snug break-words ${
                     isDarkMode ? 'text-[#cbd5e1]' : 'text-[#334155]'
                   }`}
                 >
                   {item.trMeaning || item.meaning}
                 </p>
+                <ReportFlagButton
+                  payload={buildReportWordPayload(item)}
+                  size="sm"
+                />
               </div>
             </div>
             {rowIdx === 0 && shouldShowHomographBanner && renderHomographPromptBanner(isFloating)}
@@ -2316,6 +2321,14 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
               </button>
             </div>
           </div>
+          <ReportFlagButton
+            payload={{
+              word: entry.enMeanings,
+              meaning: entry.trWord,
+              source: 'Türkçe → İngilizce',
+            }}
+            size="sm"
+          />
         </div>
         <p
           className={`text-xs sm:text-sm leading-relaxed pt-2 border-t ${
@@ -2490,11 +2503,17 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
                 )}
               </div>
 
-              {/* Favorite Heart Toggle Button */}
-              <FavoriteHeartButton
-                isFavorite={Boolean(item.isFavorite)}
-                onToggle={() => onToggleFavorite(item.id, item)}
-              />
+              {/* Favorite Heart & Report Flag Buttons */}
+              <div className="flex items-center gap-1.5 shrink-0">
+                <ReportFlagButton
+                  payload={buildReportWordPayload(item)}
+                  size="md"
+                />
+                <FavoriteHeartButton
+                  isFavorite={Boolean(item.isFavorite)}
+                  onToggle={() => onToggleFavorite(item.id, item)}
+                />
+              </div>
             </div>
 
             {/* Turkish Meaning */}
@@ -2779,11 +2798,11 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
                     </span>
                   </div>
 
-                  {/* Right Column (50%): Deduplicated English Equivalents inline separated by commas (max 16, no row speaker) */}
+                  {/* Right Column (50%): Deduplicated English Equivalents inline separated by commas (max 16, no row speaker) + Report Flag */}
                   <div
                     className={`px-3 sm:px-4 ${
                       isFloating ? 'py-2.5' : 'py-3'
-                    } text-left min-w-0 flex items-center`}
+                    } text-left min-w-0 flex items-center justify-between gap-1.5`}
                   >
                     <div
                       className={`text-sm sm:text-[15px] leading-snug break-words min-w-0 flex-1 ${
@@ -2823,6 +2842,20 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
                         </React.Fragment>
                       ))}
                     </div>
+                    <ReportFlagButton
+                      payload={{
+                        word: displayedWords.map((w) => w.word).join(', '),
+                        meaning: group.displayTr,
+                        partOfSpeech:
+                          primaryWord?.posLabel ||
+                          primaryWord?.offlinePosLabel ||
+                          (primaryWord?.partOfSpeech
+                            ? getPosTurkishLabel(primaryWord.partOfSpeech)
+                            : undefined),
+                        source: 'Türkçe → İngilizce Sözlük',
+                      }}
+                      size="sm"
+                    />
                   </div>
                 </div>
               );
@@ -2915,19 +2948,23 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
                     </div>
                   </div>
 
-                  {/* Right Column (~52%): Turkish Meaning Only */}
+                  {/* Right Column (~52%): Turkish Meaning + Compact Report Flag */}
                   <div
                     className={`px-2.5 sm:px-3 ${
                       isFloating ? 'py-2.5' : 'py-3'
-                    } text-left min-w-0 flex items-center`}
+                    } text-left min-w-0 flex items-center justify-between gap-1.5`}
                   >
                     <span
-                      className={`min-w-0 text-xs sm:text-sm font-medium leading-snug break-words text-left ${
+                      className={`flex-1 min-w-0 text-xs sm:text-sm font-medium leading-snug break-words text-left ${
                         isDarkMode ? 'text-[#cbd5e1]' : 'text-[#334155]'
                       }`}
                     >
                       {item.trMeaning || item.meaning}
                     </span>
+                    <ReportFlagButton
+                      payload={buildReportWordPayload(item)}
+                      size="sm"
+                    />
                   </div>
                 </div>
                 {rowIdx === 0 && !isTier1Hit && shouldShowHomographBanner && renderHomographPromptBanner(isFloating)}
@@ -3769,12 +3806,18 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
                   </div>
                 </div>
 
-                <FavoriteHeartButton
-                  isFavorite={Boolean(focusedDropdownWord.isFavorite)}
-                  onToggle={() =>
-                    onToggleFavorite(focusedDropdownWord.id, focusedDropdownWord)
-                  }
-                />
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <ReportFlagButton
+                    payload={buildReportWordPayload(focusedDropdownWord)}
+                    size="md"
+                  />
+                  <FavoriteHeartButton
+                    isFavorite={Boolean(focusedDropdownWord.isFavorite)}
+                    onToggle={() =>
+                      onToggleFavorite(focusedDropdownWord.id, focusedDropdownWord)
+                    }
+                  />
+                </div>
               </div>
 
               <div
