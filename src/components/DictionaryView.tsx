@@ -2015,17 +2015,25 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
     ? selectedDropdownItem.siblingWords.map((w) => hydrateEntry(w))
     : undefined;
 
-  // Tier 1 (Hazırlık Kartları) Floating Suggestion List Renderer — strictly Prep Cards only, NO Tier 2 table
-  const renderFloatingPrepCards = (maxCards: number) => (
+  // Tier 1 (Hazırlık Kartları) Compact Two-Column Result List Renderer (used for both live preview & full list)
+  const renderFloatingPrepCards = (maxCards: number, isFloating = true) => (
     <div
-      className={`w-full divide-y ${
-        isDarkMode
-          ? 'bg-[#1e293b] divide-[#334155]'
-          : 'bg-[#ffffff] divide-[#e2e8f0]'
-      }`}
+      className={
+        isFloating
+          ? `w-full divide-y ${
+              isDarkMode
+                ? 'bg-[#1e293b] divide-[#334155]'
+                : 'bg-[#ffffff] divide-[#e2e8f0]'
+            }`
+          : `w-full rounded-3xl border overflow-hidden shadow-xs divide-y transition-colors ${
+              isDarkMode
+                ? 'bg-[#1e293b] border-[#334155] divide-[#334155]'
+                : 'bg-[#ffffff] border-[#cbd5e1] divide-[#e2e8f0]'
+            }`
+      }
     >
       <div
-        className={`sticky top-0 z-10 px-3.5 sm:px-4 py-2 border-b flex items-center justify-between ${
+        className={`${isFloating ? 'sticky top-0 z-10' : ''} px-3.5 sm:px-4 py-2 border-b flex items-center justify-between ${
           isDarkMode
             ? 'bg-[#0f172a] border-[#334155]'
             : 'bg-[#f3f9ef] border-[#cbd5e1]'
@@ -2050,25 +2058,33 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
 
       {prepMatches.slice(0, maxCards).map((item, rowIdx) => {
         const isActiveRow = activeRowIndex === rowIdx;
-        const isRecoveredOffline = Boolean(item.isOfflineDict || item.id.startsWith('offline_'));
-        const primaryPosTag =
-          isRecoveredOffline && item.offlinePosLabel
-            ? item.offlinePosLabel
-            : item.posLabel || getPosTurkishLabel(item.partOfSpeech);
+        const speakId = `t1-en-${isFloating ? 'fl-' : ''}${item.id}`;
+        const isSpeakingThis = speakingKey === speakId;
 
         return (
-          <React.Fragment key={`fl-prep-${item.id}`}>
+          <React.Fragment key={`${isFloating ? 'fl-prep-' : 'list-prep-'}${item.id}`}>
             <div
+              id={isFloating ? undefined : `word-card-${item.id}`}
               role="button"
               tabIndex={0}
-              onClick={() => selectWordFromDropdown(item)}
+              onClick={() => {
+                if (isFloating) {
+                  selectWordFromDropdown(item);
+                } else {
+                  openWordDetail(item);
+                }
+              }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault();
-                  selectWordFromDropdown(item);
+                  if (isFloating) {
+                    selectWordFromDropdown(item);
+                  } else {
+                    openWordDetail(item);
+                  }
                 }
               }}
-              className={`flex items-stretch transition-colors cursor-pointer ${
+              className={`grid grid-cols-[minmax(0,48%)_minmax(0,52%)] items-stretch transition-colors cursor-pointer ${
                 isDarkMode
                   ? isActiveRow
                     ? 'bg-[#0f172a]'
@@ -2078,11 +2094,11 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
                   : 'bg-[#ffffff] hover:bg-[#f8fafc]'
               }`}
             >
-              {/* Left Column (~48%): English Word + Badges */}
+              {/* Left Column (~48%): English Word + Speaker + Heart (no level or POS badges) */}
               <div
-                className={`flex-[1.08] min-w-0 border-r flex flex-wrap items-center content-center gap-x-1.5 gap-y-1 px-2.5 sm:px-3 py-2.5 text-left ${
-                  isDarkMode ? 'border-[#334155]' : 'border-[#e2e8f0]'
-                }`}
+                className={`min-w-0 border-r flex flex-wrap items-center content-center gap-x-1.5 gap-y-1 px-2.5 sm:px-3 ${
+                  isFloating ? 'py-2.5' : 'py-3'
+                } text-left ${isDarkMode ? 'border-[#334155]' : 'border-[#e2e8f0]'}`}
               >
                 <span
                   className={`text-sm sm:text-base font-bold font-['Outfit'] leading-snug break-words ${
@@ -2091,66 +2107,50 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
                 >
                   {item.word}
                 </span>
-                {Array.isArray(item.variants) && item.variants.length > 0 && (
-                  <span
-                    className={`text-[10px] font-medium px-1.5 py-0.5 rounded-md border leading-tight shrink-0 ${
-                      isDarkMode
-                        ? 'bg-[#0f172a] text-[#94a3b8] border-[#334155]'
-                        : 'bg-[#f8fafc] text-[#475569] border-[#cbd5e1]'
+                <div className="inline-flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleSpeakCardText(item.word, speakId);
+                    }}
+                    aria-label={`İngilizce telaffuz: ${item.word}`}
+                    title="Telaffuzu dinle"
+                    className={`w-6 h-6 rounded-lg border flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                      isSpeakingThis
+                        ? isDarkMode
+                          ? 'bg-[#064e3b] text-[#6ee7b7] border-[#34d399] animate-pulse'
+                          : 'bg-[#dcfce7] text-[#15803d] border-[#86efac] animate-pulse'
+                        : isDarkMode
+                        ? 'bg-[#0f172a] text-[#94a3b8] border-[#334155] hover:text-[#ffffff] hover:border-[#34d399]'
+                        : 'bg-[#f8fafc] text-[#475569] border-[#cbd5e1] hover:text-[#15803d] hover:border-[#86efac]'
                     }`}
                   >
-                    varyant: {item.variants.join(', ')}
-                  </span>
-                )}
-                {isRecoveredOffline ? (
-                  <span
-                    className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md border leading-tight shrink-0 inline-flex items-center gap-1 ${
-                      isDarkMode
-                        ? 'bg-[#0f172a] text-[#e2e8f0] border-[#334155]'
-                        : 'bg-[#e2f0d9] text-[#0e2f0e] border-[#b4c6a6]'
-                    }`}
-                  >
-                    <BookOpen width={10} height={10} fill="none" stroke="currentColor" className="w-2.5 h-2.5" />
-                    <span>Genel Sözlük</span>
-                  </span>
-                ) : (
-                  <span
-                    className={`text-[10px] font-bold uppercase px-1.5 py-0.5 rounded-md tracking-wide shrink-0 ${getCefrBadgeClass(
-                      item.cefrLevel
-                    )}`}
-                  >
-                    {item.cefrLevel}
-                  </span>
-                )}
-                <span
-                  className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md border leading-tight shrink-0 ${getPosBadgeClass(
-                    item.partOfSpeech
-                  )}`}
-                >
-                  {primaryPosTag}
-                </span>
+                    <Volume2 width={13} height={13} fill="none" stroke="currentColor" className="w-3.5 h-3.5" />
+                  </button>
+                  <FavoriteHeartButton
+                    isFavorite={Boolean(item.isFavorite)}
+                    onToggle={() => onToggleFavorite(item.id, item)}
+                  />
+                </div>
               </div>
 
-              {/* Right Column (~52%): Turkish Meaning */}
-              <div className="flex-1 min-w-0 flex items-center px-2.5 sm:px-3 py-2.5 text-left">
+              {/* Right Column (~52%): Turkish Meaning Only */}
+              <div
+                className={`min-w-0 flex items-center px-2.5 sm:px-3 ${
+                  isFloating ? 'py-2.5' : 'py-3'
+                } text-left`}
+              >
                 <p
-                  className={`text-xs sm:text-sm font-medium leading-snug break-words ${
+                  className={`min-w-0 text-xs sm:text-sm font-medium leading-snug break-words ${
                     isDarkMode ? 'text-[#cbd5e1]' : 'text-[#334155]'
                   }`}
                 >
                   {item.trMeaning || item.meaning}
                 </p>
               </div>
-
-              {/* Far Right: Fixed Favorite Heart */}
-              <div className="flex items-center shrink-0 pr-2.5 pl-1">
-                <FavoriteHeartButton
-                  isFavorite={Boolean(item.isFavorite)}
-                  onToggle={() => onToggleFavorite(item.id, item)}
-                />
-              </div>
             </div>
-            {rowIdx === 0 && shouldShowHomographBanner && renderHomographPromptBanner(true)}
+            {rowIdx === 0 && shouldShowHomographBanner && renderHomographPromptBanner(isFloating)}
           </React.Fragment>
         );
       })}
@@ -2655,7 +2655,7 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
     const isTrTable = effectiveDirection === 'tr-en' || isHomographTrModeActive;
     const gridColsClass = isTrTable
       ? 'grid grid-cols-2'
-      : 'grid grid-cols-[minmax(0,41%)_minmax(0,59%)] sm:grid-cols-[minmax(0,42%)_minmax(0,58%)]';
+      : 'grid grid-cols-[minmax(0,48%)_minmax(0,52%)]';
 
     return (
       <div
@@ -2832,9 +2832,6 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
         <div>
           {tier2EnglishFinalRows.slice(0, maxRows).map((item, rowIdx) => {
             const isActiveRow = activeRowIndex === rowIndexOffset + rowIdx;
-            const primaryPosTag = item.offlinePosLabel
-              ? item.offlinePosLabel.split(',')[0].trim()
-              : getPosTurkishLabel(item.partOfSpeech);
             const speakId = `t2-en-${isFloating ? 'fl-' : ''}${item.id}`;
             const isSpeakingThis = speakingKey === speakId;
 
@@ -2844,101 +2841,96 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
                   id={isFloating ? undefined : `word-card-${item.id}`}
                   role="button"
                   tabIndex={0}
-                onClick={() => {
-                  if (isFloating) {
-                    selectWordFromDropdown(item);
-                  } else {
-                    openWordDetail(item);
-                  }
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
+                  onClick={() => {
                     if (isFloating) {
                       selectWordFromDropdown(item);
                     } else {
                       openWordDetail(item);
                     }
-                  }
-                }}
-                className={`grid grid-cols-[minmax(0,41%)_minmax(0,59%)] sm:grid-cols-[minmax(0,42%)_minmax(0,58%)] border-b last:border-b-0 transition-colors cursor-pointer ${
-                  isDarkMode
-                    ? `border-[#334155] ${
-                        isActiveRow
-                          ? 'bg-[#0f172a]'
-                          : 'bg-[#1e293b] hover:bg-[#0f172a]'
-                      }`
-                    : `border-[#e2e8f0] ${
-                        isActiveRow
-                          ? 'bg-[#f1f5f9]'
-                          : 'bg-[#ffffff] hover:bg-[#f8fafc]'
-                      }`
-                }`}
-              >
-                {/* Left Column: English Word + 1-tap Pronunciation Speaker + Compact POS Badge */}
-                <div
-                  className={`px-3 sm:px-4 ${
-                    isFloating ? 'py-2.5' : 'py-3'
-                  } border-r text-left min-w-0 flex flex-wrap items-center gap-1.5 content-center ${
-                    isDarkMode ? 'border-[#334155]' : 'border-[#e2e8f0]'
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      if (isFloating) {
+                        selectWordFromDropdown(item);
+                      } else {
+                        openWordDetail(item);
+                      }
+                    }
+                  }}
+                  className={`grid grid-cols-[minmax(0,48%)_minmax(0,52%)] items-stretch border-b last:border-b-0 transition-colors cursor-pointer ${
+                    isDarkMode
+                      ? `border-[#334155] ${
+                          isActiveRow
+                            ? 'bg-[#0f172a]'
+                            : 'bg-[#1e293b] hover:bg-[#0f172a]'
+                        }`
+                      : `border-[#e2e8f0] ${
+                          isActiveRow
+                            ? 'bg-[#f1f5f9]'
+                            : 'bg-[#ffffff] hover:bg-[#f8fafc]'
+                        }`
                   }`}
                 >
-                  <span
-                    className={`text-sm sm:text-base font-bold font-['Outfit'] leading-snug break-words text-left ${
-                      isDarkMode ? 'text-[#f8fafc]' : 'text-[#0f172a]'
+                  {/* Left Column (~48%): English Word + Speaker + Heart (no POS or level badges) */}
+                  <div
+                    className={`px-2.5 sm:px-3 ${
+                      isFloating ? 'py-2.5' : 'py-3'
+                    } border-r text-left min-w-0 flex flex-wrap items-center gap-x-1.5 gap-y-1 content-center ${
+                      isDarkMode ? 'border-[#334155]' : 'border-[#e2e8f0]'
                     }`}
                   >
-                    {item.word}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleSpeakCardText(item.word, speakId);
-                    }}
-                    aria-label={`İngilizce telaffuz: ${item.word}`}
-                    title="Telaffuzu dinle"
-                    className={`w-6 h-6 rounded-lg border flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
-                      isSpeakingThis
-                        ? isDarkMode
-                          ? 'bg-[#064e3b] text-[#6ee7b7] border-[#34d399] animate-pulse'
-                          : 'bg-[#dcfce7] text-[#15803d] border-[#86efac] animate-pulse'
-                        : isDarkMode
-                        ? 'bg-[#0f172a] text-[#94a3b8] border-[#334155] hover:text-[#ffffff] hover:border-[#34d399]'
-                        : 'bg-[#f8fafc] text-[#475569] border-[#cbd5e1] hover:text-[#15803d] hover:border-[#86efac]'
-                    }`}
-                  >
-                    <Volume2 width={13} height={13} fill="none" stroke="currentColor" className="w-3.5 h-3.5" />
-                  </button>
-                  <span
-                    className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md border leading-tight shrink-0 ${getPosBadgeClass(
-                      item.partOfSpeech
-                    )}`}
-                  >
-                    {primaryPosTag}
-                  </span>
-                </div>
+                    <span
+                      className={`text-sm sm:text-base font-bold font-['Outfit'] leading-snug break-words text-left ${
+                        isDarkMode ? 'text-[#f8fafc]' : 'text-[#0f172a]'
+                      }`}
+                    >
+                      {item.word}
+                    </span>
+                    <div className="inline-flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleSpeakCardText(item.word, speakId);
+                        }}
+                        aria-label={`İngilizce telaffuz: ${item.word}`}
+                        title="Telaffuzu dinle"
+                        className={`w-6 h-6 rounded-lg border flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                          isSpeakingThis
+                            ? isDarkMode
+                              ? 'bg-[#064e3b] text-[#6ee7b7] border-[#34d399] animate-pulse'
+                              : 'bg-[#dcfce7] text-[#15803d] border-[#86efac] animate-pulse'
+                            : isDarkMode
+                            ? 'bg-[#0f172a] text-[#94a3b8] border-[#334155] hover:text-[#ffffff] hover:border-[#34d399]'
+                            : 'bg-[#f8fafc] text-[#475569] border-[#cbd5e1] hover:text-[#15803d] hover:border-[#86efac]'
+                        }`}
+                      >
+                        <Volume2 width={13} height={13} fill="none" stroke="currentColor" className="w-3.5 h-3.5" />
+                      </button>
+                      <FavoriteHeartButton
+                        isFavorite={Boolean(item.isFavorite)}
+                        onToggle={() => onToggleFavorite(item.id, item)}
+                      />
+                    </div>
+                  </div>
 
-                {/* Right Column: Generous Turkish Meaning width + compact standalone green + / ✓ Deftere Ekle button */}
-                <div
-                  className={`pl-3 sm:pl-4 pr-2.5 sm:pr-3.5 ${
-                    isFloating ? 'py-2.5' : 'py-3'
-                  } text-left min-w-0 flex items-center justify-between gap-2`}
-                >
-                  <span
-                    className={`flex-1 min-w-0 text-xs sm:text-sm font-medium leading-snug break-words text-left ${
-                      isDarkMode ? 'text-[#cbd5e1]' : 'text-[#334155]'
-                    }`}
+                  {/* Right Column (~52%): Turkish Meaning Only */}
+                  <div
+                    className={`px-2.5 sm:px-3 ${
+                      isFloating ? 'py-2.5' : 'py-3'
+                    } text-left min-w-0 flex items-center`}
                   >
-                    {item.trMeaning || item.meaning}
-                  </span>
-                  <FavoriteHeartButton
-                    isFavorite={Boolean(item.isFavorite)}
-                    onToggle={() => onToggleFavorite(item.id, item)}
-                  />
+                    <span
+                      className={`min-w-0 text-xs sm:text-sm font-medium leading-snug break-words text-left ${
+                        isDarkMode ? 'text-[#cbd5e1]' : 'text-[#334155]'
+                      }`}
+                    >
+                      {item.trMeaning || item.meaning}
+                    </span>
+                  </div>
                 </div>
-                </div>
-                {rowIdx === 0 && !isTier1Hit && shouldShowHomographBanner && renderHomographPromptBanner(true)}
+                {rowIdx === 0 && !isTier1Hit && shouldShowHomographBanner && renderHomographPromptBanner(isFloating)}
               </React.Fragment>
             );
           })}
@@ -3864,7 +3856,7 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
 
               return (
                 <div className="space-y-4">
-                  {visiblePrepCount > 0 && renderPrepCardsList(visiblePrepCount)}
+                  {visiblePrepCount > 0 && renderFloatingPrepCards(visiblePrepCount, false)}
 
                   {visibleOfflineCount > 0 && tier2EnglishFinalRows.length > 0 && (
                     <div
