@@ -24,6 +24,7 @@ import {
 } from './data/offlineDictionaryLoader';
 import { findInEssentialFallback } from './data/essentialFallback';
 import { getCachedOnlineWord } from './utils/onlineDictionary';
+import { initWordPatches } from './services/wordPatches';
 
 const STORAGE_KEY_CUSTOM_WORDS = 'preplingo_custom_words_v1';
 const STORAGE_KEY_FAVS = 'preplingo_favs_v2';
@@ -135,9 +136,10 @@ export default function App() {
     setDarkMode((prev) => !prev);
   };
 
-  // Load external public/sozluk.json asynchronously in the background on startup
+  // Load external public/sozluk.json and live word patches asynchronously in the background on startup
   useEffect(() => {
     ensureOfflineDictionaryLoaded();
+    initWordPatches();
   }, []);
 
   // High score state for 60s Time Attack match game (synced across legacy & current keys)

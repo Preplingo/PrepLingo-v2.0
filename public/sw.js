@@ -1,4 +1,4 @@
-const CACHE_NAME = 'preplingo-v14';
+const CACHE_NAME = 'preplingo-v15';
 
 const CORE_SHELL_ASSETS = [
   '/',
@@ -14,6 +14,8 @@ const CORE_SHELL_ASSETS = [
 const BYPASS_HOSTS = new Set([
   'api.dictionaryapi.dev',
   'api.mymemory.translated.net',
+  'script.google.com',
+  'script.googleusercontent.com',
 ]);
 
 const FONT_HOSTS = new Set([

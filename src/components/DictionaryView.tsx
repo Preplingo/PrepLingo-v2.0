@@ -44,6 +44,12 @@ import {
   SearchDirection,
   TurkishGroupedRow,
 } from '../utils/dictionarySearchEngine';
+import {
+  applyPatchToWordEntry,
+  getWordPatchesVersion,
+  isWordHiddenByPatch,
+  subscribeWordPatches,
+} from '../services/wordPatches';
 import { ReportFlagButton, buildReportWordPayload } from './ReportWordModal';
 import { DailyDiscoveryCards } from './DailyDiscoveryCards';
 import { DictionaryWordDetailModal } from './DictionaryWordDetailModal';
@@ -740,26 +746,41 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
   const [isOfflineDictLoaded, setIsOfflineDictLoaded] = useState(() =>
     offlineDictionary.getIsLoaded()
   );
+  const [wordPatchVersion, setWordPatchVersion] = useState(() => getWordPatchesVersion());
 
   useEffect(() => {
     ensureOfflineDictionaryLoaded();
     return offlineDictionary.subscribe(() => {
-      setIsOfflineDictLoaded(true);
+      setIsOfflineDictLoaded(offlineDictionary.getIsLoaded());
     });
   }, []);
 
-  // Live Prep Card words (excluding any bookmarked offline/online entries) & fast lowercase Set for ZERO collision
-  const prepCardWords = useMemo(
-    () =>
-      words.filter(
-        (w) =>
-          !w.isOfflineDict &&
-          !w.id.startsWith('offline_') &&
-          !w.isOnlineDict &&
-          !w.id.startsWith('online_')
-      ),
-    [words]
-  );
+  useEffect(() => {
+    return subscribeWordPatches(() => {
+      setWordPatchVersion(getWordPatchesVersion());
+    });
+  }, []);
+
+  // Live Prep Card words (excluding any bookmarked offline/online entries) with live word patches applied
+  const prepCardWords = useMemo(() => {
+    const out: WordEntry[] = [];
+    for (let i = 0; i < words.length; i++) {
+      const w = words[i];
+      if (
+        w.isOfflineDict ||
+        w.id.startsWith('offline_') ||
+        w.isOnlineDict ||
+        w.id.startsWith('online_')
+      ) {
+        continue;
+      }
+      const patched = applyPatchToWordEntry(w);
+      if (patched) {
+        out.push(patched);
+      }
+    }
+    return out;
+  }, [words, wordPatchVersion]);
 
   const prepCardWordSet = useMemo(() => {
     const set = new Set<string>(PREP_CARD_WORD_SET);
@@ -1331,7 +1352,17 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
 
   const hydrateEntry = (entry: WordEntry): WordEntry => {
     const byIdMatch = savedWordsLookup.byId.get(entry.id);
-    if (byIdMatch) return byIdMatch;
+    if (byIdMatch) {
+      if (entry.isOfflineDict || entry.isOnlineDict) {
+        return {
+          ...entry,
+          id: byIdMatch.id,
+          isFavorite: byIdMatch.isFavorite,
+          status: byIdMatch.status || entry.status,
+        };
+      }
+      return applyPatchToWordEntry(byIdMatch) ?? byIdMatch;
+    }
     const key = (entry.word || '').trim().toLocaleLowerCase('en-US');
     const byWordMatch = key ? savedWordsLookup.byWordLower.get(key) : undefined;
     if (byWordMatch) {
@@ -1343,7 +1374,7 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
           status: byWordMatch.status || entry.status,
         };
       }
-      return byWordMatch;
+      return applyPatchToWordEntry(byWordMatch) ?? byWordMatch;
     }
     return entry;
   };
@@ -1351,7 +1382,7 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
   // Auto-detect search direction (EN->TR vs TR->EN) unless manually toggled
   const autoDirection = useMemo<SearchDirection>(
     () => detectSearchDirection(searchQuery, prepCardWords, prepCardWordSet),
-    [searchQuery, prepCardWords, prepCardWordSet, isOfflineDictLoaded]
+    [searchQuery, prepCardWords, prepCardWordSet, isOfflineDictLoaded, wordPatchVersion]
   );
 
   const effectiveDirection: SearchDirection = manualDirection ?? autoDirection;
@@ -1375,7 +1406,7 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
       prepCardWords,
       offlineDictionary.getEntriesForExport()
     );
-  }, [isHomographInSet, manualHomographEntry, homographQueryKey, prepCardWords, isOfflineDictLoaded]);
+  }, [isHomographInSet, manualHomographEntry, homographQueryKey, prepCardWords, isOfflineDictLoaded, wordPatchVersion]);
 
   const shouldShowHomographBanner =
     !isHomographTrModeActive &&
@@ -1639,6 +1670,7 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
     manualHomographEntry,
     homographQueryKey,
     isOfflineDictLoaded,
+    wordPatchVersion,
   ]);
 
   const isTier1Hit = activeTier === 1 && prepMatches.length > 0;
@@ -1670,7 +1702,10 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
   const tier2EnglishFinalRows = useMemo(() => {
     if (effectiveDirection !== 'en-tr') return [];
     if (!isTier1Hit && onlineResults.length > 0 && !hasExactLocalMatch) {
-      const hydratedOnline = onlineResults.map((entry) => hydrateEntry(entry));
+      const hydratedOnline = onlineResults
+        .map((entry) => applyPatchToWordEntry(hydrateEntry(entry)))
+        .filter((entry): entry is WordEntry => entry !== null);
+      if (hydratedOnline.length === 0) return offlineEnglishRows;
       const onlineKeySet = new Set(
         hydratedOnline.map((w) => toTurkishLower(w.word.trim()))
       );
@@ -1687,6 +1722,7 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
     onlineResults,
     hasExactLocalMatch,
     savedWordsLookup,
+    wordPatchVersion,
   ]);
 
   const totalResultCount = isHomographTrModeActive
@@ -1707,7 +1743,7 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
       offlineDictionary.getEntriesForSuggestions(),
       4
     );
-  }, [searchQuery, effectiveDirection, totalResultCount, prepCardWords, isOfflineDictLoaded]);
+  }, [searchQuery, effectiveDirection, totalResultCount, prepCardWords, isOfflineDictLoaded, wordPatchVersion]);
 
   const handleSelectDidYouMean = (suggestedWord: string) => {
     setSearchQuery(suggestedWord);
@@ -1731,7 +1767,8 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
       effectiveDirection !== 'en-tr' ||
       hasTurkishSpecificChars(trimmedQuery) ||
       trimmedQuery.length < 2 ||
-      hasExactLocalMatch
+      hasExactLocalMatch ||
+      isWordHiddenByPatch(trimmedQuery)
     ) {
       forceImmediateRef.current = false;
       setOnlineResults([]);
@@ -1803,6 +1840,7 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
     isOfflineDictLoaded,
     isOnline,
     searchSubmitCount,
+    wordPatchVersion,
   ]);
 
   const isFromOnlineDict =
