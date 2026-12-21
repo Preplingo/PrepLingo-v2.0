@@ -96,13 +96,17 @@ function hasExactTurkishPieceMatch(
   return false;
 }
 
+const TR_PRIORITY_HOMOGRAPHS = new Set<string>(['defter']);
+
 /**
  * Auto-detects search direction according to rules:
  * (a) Contains Turkish-specific characters (ç, ğ, ı, İ, ö, ş, ü) -> 'tr-en'
- * (b) Exact English headword match (===, en-US lowercase) in Tier 1 or Tier 2 -> 'en-tr'
- * (c) Query length >= 2 and NO exact English match: exact Turkish meaning piece (===, outside parens)
- *     in Tier 1 or Tier 2 -> 'tr-en' (evaluated BEFORE English prefix early return)
- * (d) Otherwise: English prefix match -> 'en-tr', else Turkish match -> 'tr-en', else 'en-tr'
+ * (b) Tier 1 (prepCardWords) exact English headword match (===, en-US lowercase) -> 'en-tr'
+ * (c) Query length >= 2: Tier 1 exact Turkish meaning piece (===, outside parens) OR
+ *     query in TR_PRIORITY_HOMOGRAPHS (e.g. "defter") -> 'tr-en'
+ * (d) Tier 2 (offlineDictionary) exact English headword match (===, en-US lowercase) -> 'en-tr'
+ * (e) Query length >= 2: Tier 2 exact Turkish meaning piece (===, outside parens) -> 'tr-en'
+ * (f) Otherwise: English prefix match -> 'en-tr', else Turkish match -> 'tr-en', else 'en-tr'
  */
 export function detectSearchDirection(
   rawQuery: string,
@@ -122,7 +126,7 @@ export function detectSearchDirection(
   const normQuery = normalizeForSearch(trimmed);
   if (!normQuery) return 'en-tr';
 
-  // Rule (b): Exact English headword match (===, en-US lowercase) in Tier 1 or Tier 2 -> 'en-tr'
+  // Rule (b): Exact English headword match (===, en-US lowercase) in Tier 1 (prepCardWords) -> 'en-tr'
   // Also tracks Tier 1 English prefix match in the same pass to avoid scanning prepCardWords twice.
   let hasEnPrefix = false;
   for (let i = 0; i < prepCardWords.length; i++) {
@@ -149,20 +153,14 @@ export function detectSearchDirection(
     }
   }
 
-  const exactOfflineEn = offlineDictionary.findExactInMemory(trimmed, prepCardWordSet);
-  if (
-    exactOfflineEn &&
-    (exactOfflineEn.word || '').trim().toLocaleLowerCase('en-US') === queryEnLower
-  ) {
-    return 'en-tr';
-  }
+  const hasSpaceInQuery = queryTrLower.includes(' ');
 
-  // Rule (c): No exact English match & query length >= 2 -> check exact Turkish meaning piece (===)
-  // before falling into English prefix early return (handles e.g. "et" -> "meat" instead of "ethical")
+  // Rule (c): Query length >= 2 -> TR_PRIORITY_HOMOGRAPHS (e.g. "defter") OR Tier 1 exact Turkish sense (===) -> 'tr-en'
   if (trimmed.length >= 2 && queryTrLower) {
-    const hasSpaceInQuery = queryTrLower.includes(' ');
+    if (TR_PRIORITY_HOMOGRAPHS.has(queryTrLower)) {
+      return 'tr-en';
+    }
 
-    // 1. Scan Tier 1 (prepCardWords) first for instant hits on common words
     for (let i = 0; i < prepCardWords.length; i++) {
       const entry = prepCardWords[i];
       const idx = getWordSearchIndex(entry);
@@ -172,8 +170,19 @@ export function detectSearchDirection(
         return 'tr-en';
       }
     }
+  }
 
-    // 2. Scan in-memory Tier 2 (offlineDictionary) with early exit on first exact match
+  // Rule (d): Exact English headword match (===, en-US lowercase) in Tier 2 (offlineDictionary) -> 'en-tr'
+  const exactOfflineEn = offlineDictionary.findExactInMemory(trimmed, prepCardWordSet);
+  if (
+    exactOfflineEn &&
+    (exactOfflineEn.word || '').trim().toLocaleLowerCase('en-US') === queryEnLower
+  ) {
+    return 'en-tr';
+  }
+
+  // Rule (e): Query length >= 2 -> Tier 2 exact Turkish sense (===) -> 'tr-en'
+  if (trimmed.length >= 2 && queryTrLower) {
     const offlineEntries = offlineDictionary.getEntriesForExport();
     for (let i = 0; i < offlineEntries.length; i++) {
       const entry = offlineEntries[i];
@@ -184,7 +193,7 @@ export function detectSearchDirection(
     }
   }
 
-  // Rule (d): Fallback to existing English prefix ('en-tr') and Turkish match ('tr-en') rules
+  // Rule (f): Fallback to existing English prefix ('en-tr') and Turkish match ('tr-en') rules
   if (!hasEnPrefix && offlineDictionary.hasEnglishPrefixMatch(trimmed, prepCardWordSet)) {
     hasEnPrefix = true;
   }
@@ -217,8 +226,18 @@ export function detectSearchDirection(
   return 'en-tr';
 }
 
+type TurkishMatchKind = 'exact' | 'startsWith' | 'tokenStart' | 'substring';
+
+const TURKISH_MATCH_KIND_RANK: Record<TurkishMatchKind, number> = {
+  exact: 0,
+  startsWith: 1,
+  tokenStart: 2,
+  substring: 3,
+};
+
 interface SenseMatchEvaluation {
   tier: 1 | 2 | 3;
+  kind: TurkishMatchKind;
   isExactDiacritic: boolean;
 }
 
@@ -249,13 +268,15 @@ export function splitTurkishSensesOutsideParens(text: string): string[] {
 }
 
 const MAX_ENGLISH_EQUIVALENTS_PER_ROW = 16;
+const MAX_TURKISH_TOKEN_START_ROWS = 8;
 const MAX_TURKISH_SIMILAR_FALLBACK_ROWS = 4;
 
 /**
  * Evaluates a single parenthesis-safe Turkish meaning piece against the query.
- * - Tier 1: Exact Turkish match (===)
- * - Tier 2: Direct startsWith match (letter-by-letter live filtering)
- * - Tier 3: Secondary containing / inner word-start match (ONLY used when 0 direct matches exist)
+ * - exact (tier 1): Exact Turkish match (===)
+ * - startsWith (tier 2): Direct startsWith match (letter-by-letter live filtering)
+ * - tokenStart (tier 3): 2nd+ word start inside a multi-word Turkish sense (e.g. "defter" in "not defteri")
+ * - substring (tier 3): Mid-word .includes fallback (ONLY surfaced when both direct and tokenStart are empty)
  */
 function evaluateTurkishPiece(
   pieceRaw: string,
@@ -273,28 +294,30 @@ function evaluateTurkishPiece(
 
   // 1. Exact Turkish-locale match (İ/i and I/ı preserved)
   if (pieceLower === queryTrLower || pieceCleanLower === queryTrLower) {
-    return { tier: 1, isExactDiacritic: true };
+    return { tier: 1, kind: 'exact', isExactDiacritic: true };
   }
 
   // 2. Direct startsWith match (Turkish-locale exact, letter-by-letter)
   if (pieceLower.startsWith(queryTrLower) || pieceCleanLower.startsWith(queryTrLower)) {
-    return { tier: 2, isExactDiacritic: true };
+    return { tier: 2, kind: 'startsWith', isExactDiacritic: true };
   }
 
-  // 3. Secondary word-start / containing fallback (ONLY surfaced when 0 direct matches exist)
+  // 3. Separate token-start (2nd+ word start) from random mid-word substring (.includes)
   const rawTokens = extractTurkishTokens(pieceLower);
   if (!isMultiWord) {
-    if (
-      rawTokens.some((tok) => tok.startsWith(queryTrLower)) ||
-      (queryTrLower.length >= 3 && pieceLower.includes(queryTrLower))
-    ) {
-      return { tier: 3, isExactDiacritic: true };
+    if (rawTokens.some((tok) => tok.startsWith(queryTrLower))) {
+      return { tier: 3, kind: 'tokenStart', isExactDiacritic: true };
     }
-  } else if (
-    pieceLower.includes(queryTrLower) ||
-    queryRawTokens.every((qt) => rawTokens.some((tok) => tok.startsWith(qt)))
-  ) {
-    return { tier: 3, isExactDiacritic: true };
+    if (queryTrLower.length >= 3 && pieceLower.includes(queryTrLower)) {
+      return { tier: 3, kind: 'substring', isExactDiacritic: true };
+    }
+  } else {
+    if (queryRawTokens.every((qt) => rawTokens.some((tok) => tok.startsWith(qt)))) {
+      return { tier: 3, kind: 'tokenStart', isExactDiacritic: true };
+    }
+    if (pieceLower.includes(queryTrLower)) {
+      return { tier: 3, kind: 'substring', isExactDiacritic: true };
+    }
   }
 
   // If the user explicitly typed Turkish characters (ç, ğ, ı, İ, ö, ş, ü),
@@ -309,22 +332,22 @@ function evaluateTurkishPiece(
   if (!pieceNorm || !normQuery) return null;
 
   if (pieceNorm === normQuery || pieceCleanNorm === normQuery) {
-    return { tier: 1, isExactDiacritic: false };
+    return { tier: 1, kind: 'exact', isExactDiacritic: false };
   }
   if (pieceNorm.startsWith(normQuery) || pieceCleanNorm.startsWith(normQuery)) {
-    return { tier: 2, isExactDiacritic: false };
+    return { tier: 2, kind: 'startsWith', isExactDiacritic: false };
   }
 
   const normTokens = pieceNorm.split(' ').filter(Boolean);
   if (queryNormTokens.length <= 1) {
-    if (
-      normTokens.some((tok) => tok.startsWith(normQuery)) ||
-      (normQuery.length >= 3 && pieceNorm.includes(normQuery))
-    ) {
-      return { tier: 3, isExactDiacritic: false };
+    if (normTokens.some((tok) => tok.startsWith(normQuery))) {
+      return { tier: 3, kind: 'tokenStart', isExactDiacritic: false };
+    }
+    if (normQuery.length >= 3 && pieceNorm.includes(normQuery)) {
+      return { tier: 3, kind: 'substring', isExactDiacritic: false };
     }
   } else if (queryNormTokens.every((qt) => normTokens.some((tok) => tok.startsWith(qt)))) {
-    return { tier: 3, isExactDiacritic: false };
+    return { tier: 3, kind: 'tokenStart', isExactDiacritic: false };
   }
 
   return null;
@@ -365,6 +388,7 @@ export function buildTurkishGroupedResults(
     displayTr: string;
     hasAcademicDisplay: boolean;
     bestTier: 1 | 2 | 3;
+    bestKind: TurkishMatchKind;
     isExactDiacritic: boolean;
     hasAcademic: boolean;
     wordsByEnKey: Map<string, CandidateWordRecord>;
@@ -412,6 +436,7 @@ export function buildTurkishGroupedResults(
             displayTr: piece,
             hasAcademicDisplay: isAcademic,
             bestTier: evaluation.tier,
+            bestKind: evaluation.kind,
             isExactDiacritic: evaluation.isExactDiacritic,
             hasAcademic: isAcademic,
             wordsByEnKey: new Map(),
@@ -420,6 +445,9 @@ export function buildTurkishGroupedResults(
         } else {
           if (evaluation.tier < group.bestTier) {
             group.bestTier = evaluation.tier;
+          }
+          if (TURKISH_MATCH_KIND_RANK[evaluation.kind] < TURKISH_MATCH_KIND_RANK[group.bestKind]) {
+            group.bestKind = evaluation.kind;
           }
           if (evaluation.isExactDiacritic && !group.isExactDiacritic) {
             group.isExactDiacritic = true;
@@ -460,8 +488,12 @@ export function buildTurkishGroupedResults(
   processEntries(prepCandidates, true);
   processEntries(offlineCandidates, false);
 
-  const directRows: TurkishGroupedRow[] = [];
-  const secondaryRows: TurkishGroupedRow[] = [];
+  const exactRows: TurkishGroupedRow[] = [];
+  const tier1StartsWithRows: TurkishGroupedRow[] = [];
+  const tier2StartsWithRows: TurkishGroupedRow[] = [];
+  const tier1TokenStartRows: TurkishGroupedRow[] = [];
+  const tier2TokenStartRows: TurkishGroupedRow[] = [];
+  const substringRows: TurkishGroupedRow[] = [];
 
   for (const acc of groups.values()) {
     const sortedRecords = Array.from(acc.wordsByEnKey.values()).sort((a, b) => {
@@ -504,38 +536,90 @@ export function buildTurkishGroupedResults(
       hasAcademic: acc.hasAcademic,
     };
 
-    if (acc.bestTier === 1 || acc.bestTier === 2) {
-      directRows.push(row);
+    if (acc.bestKind === 'exact') {
+      exactRows.push(row);
+    } else if (acc.bestKind === 'startsWith') {
+      if (acc.hasAcademic) {
+        tier1StartsWithRows.push(row);
+      } else {
+        tier2StartsWithRows.push(row);
+      }
+    } else if (acc.bestKind === 'tokenStart') {
+      if (acc.hasAcademic) {
+        tier1TokenStartRows.push(row);
+      } else {
+        tier2TokenStartRows.push(row);
+      }
     } else {
-      secondaryRows.push(row);
+      substringRows.push(row);
     }
   }
 
-  // Sort direct rows: exact (===) first, exact Turkish diacritic first, shortest & Turkish alphabetical
-  directRows.sort((a, b) => {
-    if (a.matchTier !== b.matchTier) return a.matchTier - b.matchTier;
-    if (a.isExactDiacritic !== b.isExactDiacritic) return a.isExactDiacritic ? -1 : 1;
-    const lenDiff = a.displayTr.length - b.displayTr.length;
-    if (lenDiff !== 0) return lenDiff;
-    if (a.hasAcademic !== b.hasAcademic) return a.hasAcademic ? -1 : 1;
-    return a.displayTr.localeCompare(b.displayTr, 'tr', { sensitivity: 'base' });
-  });
+  const sortDirectBucket = (list: TurkishGroupedRow[]) => {
+    list.sort((a, b) => {
+      if (a.matchTier !== b.matchTier) return a.matchTier - b.matchTier;
+      if (a.isExactDiacritic !== b.isExactDiacritic) return a.isExactDiacritic ? -1 : 1;
+      const lenDiff = a.displayTr.length - b.displayTr.length;
+      if (lenDiff !== 0) return lenDiff;
+      if (a.hasAcademic !== b.hasAcademic) return a.hasAcademic ? -1 : 1;
+      return a.displayTr.localeCompare(b.displayTr, 'tr', { sensitivity: 'base' });
+    });
+  };
 
-  // Strict startsWith rule: never mix secondary/containing matches when direct matches exist
-  if (directRows.length > 0) {
-    return directRows;
+  const sortSecondaryBucket = (list: TurkishGroupedRow[]) => {
+    list.sort((a, b) => {
+      if (a.isExactDiacritic !== b.isExactDiacritic) return a.isExactDiacritic ? -1 : 1;
+      if (a.hasAcademic !== b.hasAcademic) return a.hasAcademic ? -1 : 1;
+      const lenDiff = a.displayTr.length - b.displayTr.length;
+      if (lenDiff !== 0) return lenDiff;
+      return a.displayTr.localeCompare(b.displayTr, 'tr', { sensitivity: 'base' });
+    });
+  };
+
+  sortDirectBucket(exactRows);
+  sortDirectBucket(tier1StartsWithRows);
+  sortDirectBucket(tier2StartsWithRows);
+  sortSecondaryBucket(tier1TokenStartRows);
+  sortSecondaryBucket(tier2TokenStartRows);
+
+  const hasDirectMatches =
+    exactRows.length > 0 || tier1StartsWithRows.length > 0 || tier2StartsWithRows.length > 0;
+  const allowTokenStartAugment = trimmed.length >= 2;
+  const limitedTier1TokenStart = allowTokenStartAugment
+    ? tier1TokenStartRows.slice(0, MAX_TURKISH_TOKEN_START_ROWS)
+    : [];
+  const remainingTokenSlots = Math.max(
+    0,
+    MAX_TURKISH_TOKEN_START_ROWS - limitedTier1TokenStart.length
+  );
+  const limitedTier2TokenStart = allowTokenStartAugment
+    ? tier2TokenStartRows.slice(0, remainingTokenSlots)
+    : [];
+
+  // Exact (Tier 1 & 2) -> Layer 1 startsWith -> Layer 1 token-start (queries >= 2 chars)
+  // -> Layer 2 startsWith -> Layer 2 token-start (capped at max 8 token-start rows total)
+  if (hasDirectMatches) {
+    return [
+      ...exactRows,
+      ...tier1StartsWithRows,
+      ...limitedTier1TokenStart,
+      ...tier2StartsWithRows,
+      ...limitedTier2TokenStart,
+    ];
   }
 
-  // Fallback ONLY when 0 direct startsWith matches exist: return at most 4 similar rows
-  secondaryRows.sort((a, b) => {
-    if (a.isExactDiacritic !== b.isExactDiacritic) return a.isExactDiacritic ? -1 : 1;
-    if (a.hasAcademic !== b.hasAcademic) return a.hasAcademic ? -1 : 1;
-    const lenDiff = a.displayTr.length - b.displayTr.length;
-    if (lenDiff !== 0) return lenDiff;
-    return a.displayTr.localeCompare(b.displayTr, 'tr', { sensitivity: 'base' });
-  });
+  // If no direct exact/startsWith hits exist, return token-start matches before mid-word substring fallback
+  if (tier1TokenStartRows.length > 0 || tier2TokenStartRows.length > 0) {
+    const fallbackTokenStarts = [...tier1TokenStartRows, ...tier2TokenStartRows];
+    return fallbackTokenStarts.slice(
+      0,
+      allowTokenStartAugment ? MAX_TURKISH_TOKEN_START_ROWS : MAX_TURKISH_SIMILAR_FALLBACK_ROWS
+    );
+  }
 
-  return secondaryRows.slice(0, MAX_TURKISH_SIMILAR_FALLBACK_ROWS);
+  // Fallback ONLY when BOTH direct and token-start matches are empty: return at most 4 mid-word substring rows
+  sortSecondaryBucket(substringRows);
+  return substringRows.slice(0, MAX_TURKISH_SIMILAR_FALLBACK_ROWS);
 }
 
 /**
