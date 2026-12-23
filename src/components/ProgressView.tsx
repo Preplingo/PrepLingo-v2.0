@@ -20,7 +20,6 @@ import { speakText } from '../utils/textToSpeech';
 import { getCefrBadgeClass, getPosBadgeClass, getPosTurkishLabel } from '../utils/themeBadges';
 import { toEnglishLower } from '../utils/turkishSearch';
 import { registerBackHandler, notifyOverlayOpened } from '../utils/backButtonGuard';
-import { ReportFlagButton, buildReportWordPayload } from './ReportWordModal';
 import { DictionaryWordDetailModal } from './DictionaryWordDetailModal';
 
 interface ProgressViewProps {
@@ -520,7 +519,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
         </div>
 
         {/* Word rows */}
-        <div className="divide-y divide-[#f1f5f9] dark:divide-[#334155] max-h-96 overflow-y-auto pr-1">
+        <div className="max-h-96 overflow-y-auto overflow-x-hidden pr-1">
           {displayedWords.length === 0 ? (
             <div className="py-8 text-center text-[#475569] dark:text-[#94a3b8] text-xs">
               {filterStatus === 'ogrenildi'
@@ -530,83 +529,95 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                 : 'Gösterilecek kelime bulunamadı.'}
             </div>
           ) : (
-            displayedWords.map((word) => (
-              <div
-                key={word.id}
-                className="py-3 flex items-center justify-between gap-3 hover:bg-[#f8fafc] dark:hover:bg-[#0f172a] px-2 rounded-xl transition-colors"
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <button
-                    type="button"
-                    onClick={() => handleSpeakEnglish(word.word)}
-                    className="p-1 rounded-lg text-[#475569] hover:text-[#16a34a] hover:bg-[#ecfdf5] dark:hover:bg-[#334155] transition-colors shrink-0 cursor-pointer"
-                    title="İngilizce telaffuzu dinle"
-                  >
-                    <Volume2 width={16} height={16} fill="none" stroke="#64748b" className="w-4 h-4" />
-                  </button>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-bold text-sm text-[#0f172a] dark:text-[#f8fafc] truncate">
+            displayedWords.map((word) => {
+              const canOpenDetail = Boolean(onToggleFavorite);
+              const meaningText = (word.trMeaning || word.meaning || '').trim() || '—';
+
+              return (
+                <div
+                  key={word.id}
+                  onClick={() => {
+                    if (canOpenDetail) {
+                      setSelectedDetailWordId(word.id);
+                    }
+                  }}
+                  className={`py-3 px-2 border-b border-[#e2e8f0] dark:border-[#334155] last:border-b-0 flex items-start justify-between gap-2.5 transition-colors ${
+                    canOpenDetail
+                      ? 'hover:bg-[#f8fafc] dark:hover:bg-[#0f172a] cursor-pointer rounded-lg'
+                      : 'hover:bg-[#f8fafc] dark:hover:bg-[#0f172a] rounded-lg'
+                  }`}
+                >
+                  {/* Main text column: full width for English word + CEFR badge & readable Turkish meaning */}
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleSpeakEnglish(word.word);
+                        }}
+                        className="p-1 -ml-1 rounded-lg text-[#475569] hover:text-[#16a34a] hover:bg-[#ecfdf5] dark:hover:bg-[#334155] transition-colors shrink-0 cursor-pointer"
+                        title="İngilizce telaffuzu dinle"
+                        aria-label={`Sesli dinle: ${word.word}`}
+                      >
+                        <Volume2 width={16} height={16} fill="none" stroke="currentColor" className="w-4 h-4" />
+                      </button>
+                      <span className="font-bold text-sm text-[#0f172a] dark:text-[#f8fafc] break-words leading-snug">
                         {word.word}
                       </span>
-                      <span className={`text-[10px] px-1.5 py-0.5 rounded-md ${getCefrBadgeClass(word.cefrLevel)}`}>
-                        {word.cefrLevel}
-                      </span>
+                      {word.cefrLevel && (
+                        <span
+                          className={`text-[10px] px-1.5 py-0.5 rounded-md leading-none shrink-0 ${getCefrBadgeClass(
+                            word.cefrLevel
+                          )}`}
+                        >
+                          {word.cefrLevel}
+                        </span>
+                      )}
                     </div>
-                    <p className="text-xs text-[#475569] dark:text-[#94a3b8] truncate">
-                      {word.trMeaning}
+                    <p className="text-xs text-[#475569] dark:text-[#94a3b8] leading-snug line-clamp-2 break-words mt-1">
+                      {meaningText}
                     </p>
                   </div>
-                </div>
 
-                {/* Status Action / Toggle & Report Flag Buttons */}
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <ReportFlagButton
-                    payload={buildReportWordPayload(word, 'Gelişim Tablosu')}
-                    size="sm"
-                  />
-                  {filterStatus === 'ogrenildi' ? (
+                  {/* Right side: compact status toggle button only */}
+                  <div className="shrink-0 pt-0.5">
                     <button
                       type="button"
-                      onClick={() => onUpdateStatus(word.id, 'calisiliyor')}
-                      className="px-2.5 py-1 rounded-lg text-xs font-semibold border flex items-center gap-1.5 shrink-0 transition-all bg-[#fff1f2] hover:bg-[#ffe4e6] text-[#be123c] dark:bg-[#4c0519] dark:hover:bg-[#881337] dark:text-[#fda4af] border-[#fecdd3] dark:border-[#881337] cursor-pointer active:scale-95 shadow-2xs"
-                      title="Öğrenildi listesinden çıkar ve tekrar çalışma havuzuna al"
-                    >
-                      <X width={14} height={14} fill="none" stroke="#e11d48" className="w-3.5 h-3.5" />
-                      <span>Listeden Çıkar</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() =>
+                      onClick={(e) => {
+                        e.stopPropagation();
                         onUpdateStatus(
                           word.id,
                           word.status === 'ogrenildi' ? 'calisiliyor' : 'ogrenildi'
-                        )
-                      }
-                      className={`px-2.5 py-1 rounded-lg text-xs font-medium border flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer ${
+                        );
+                      }}
+                      className={`px-2 py-1 rounded-lg text-[11px] font-medium border flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer active:scale-95 ${
                         word.status === 'ogrenildi'
                           ? 'bg-[#ecfdf5] dark:bg-[#022c22] text-[#15803d] dark:text-[#6ee7b7] border-[#a7f3d0] dark:border-[#065f46]'
                           : 'bg-[#fffbeb] dark:bg-[#451a03] text-[#b45309] dark:text-[#fcd34d] border-[#fde68a] dark:border-[#92400e]'
                       }`}
-                      title="Durumu değiştir"
+                      title={
+                        word.status === 'ogrenildi'
+                          ? 'Çalışılıyor olarak işaretle'
+                          : 'Öğrenildi olarak işaretle'
+                      }
                     >
                       {word.status === 'ogrenildi' ? (
                         <>
-                          <CheckCircle2 width={14} height={14} fill="none" stroke="#16a34a" className="w-3.5 h-3.5" />
+                          <CheckCircle2 width={13} height={13} fill="none" stroke="#16a34a" className="w-3.5 h-3.5 shrink-0" />
                           <span>Öğrenildi</span>
                         </>
                       ) : (
                         <>
-                          <Clock width={14} height={14} fill="none" stroke="#d97706" className="w-3.5 h-3.5" />
+                          <Clock width={13} height={13} fill="none" stroke="#d97706" className="w-3.5 h-3.5 shrink-0" />
                           <span>Çalışılıyor</span>
                         </>
                       )}
                     </button>
-                  )}
+                  </div>
                 </div>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       </div>
