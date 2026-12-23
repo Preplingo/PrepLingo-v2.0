@@ -14,9 +14,26 @@ if ('serviceWorker' in navigator) {
         });
       }
     } else {
+      const hadController = Boolean(navigator.serviceWorker.controller);
+      let isRefreshing = false;
+
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (!hadController || isRefreshing) return;
+        isRefreshing = true;
+        window.location.reload();
+      });
+
       navigator.serviceWorker
-        .register('/sw.js', { scope: '/' })
-        .then((reg) => reg.update().catch(() => {}))
+        .register('/sw.js', { scope: '/', updateViaCache: 'none' })
+        .then((registration) => {
+          registration.update().catch(() => {});
+
+          document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') {
+              registration.update().catch(() => {});
+            }
+          });
+        })
         .catch((err) => {
           console.warn('Service worker registration failed:', err);
         });

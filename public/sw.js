@@ -11,6 +11,10 @@ const CORE_SHELL_ASSETS = [
   '/apple-touch-icon.png',
 ];
 
+const PERSISTENT_CACHES = new Set([
+  'sozluk_clean_v2',
+]);
+
 const BYPASS_HOSTS = new Set([
   'api.dictionaryapi.dev',
   'api.mymemory.translated.net',
@@ -76,7 +80,7 @@ self.addEventListener('install', (event) => {
 
       // 2. Discover and precache all linked JS/CSS bundles from index.html
       try {
-        const indexResp = await fetch(new Request('/', { cache: 'reload' }));
+        const indexResp = await fetch(new Request('/', { cache: 'no-store' }));
         if (indexResp && indexResp.ok) {
           const htmlText = await indexResp.clone().text();
           await cache.put(new URL('/', self.location.origin).href, indexResp.clone());
@@ -98,7 +102,7 @@ self.addEventListener('activate', (event) => {
       const cacheNames = await caches.keys();
       await Promise.all(
         cacheNames
-          .filter((name) => name !== CACHE_NAME)
+          .filter((name) => name !== CACHE_NAME && !PERSISTENT_CACHES.has(name))
           .map((oldName) => caches.delete(oldName))
       );
       await self.clients.claim();
@@ -161,7 +165,9 @@ self.addEventListener('fetch', (event) => {
       (async () => {
         const cache = await caches.open(CACHE_NAME);
         try {
-          const networkResponse = await fetch(request);
+          const networkResponse = await fetch(
+            new Request(url.href, { cache: 'no-store', credentials: 'same-origin' })
+          );
           if (networkResponse && networkResponse.ok) {
             await cache.put(request, networkResponse.clone());
             await cache.put(new URL('/', self.location.origin).href, networkResponse.clone());

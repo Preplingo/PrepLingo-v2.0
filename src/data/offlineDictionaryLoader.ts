@@ -2,8 +2,10 @@ import { WordEntry, PartOfSpeech, CefrLevel } from '../types';
 import { INITIAL_WORDS } from './initialWords';
 import {
   normalizeForSearch,
+  toEnglishLower,
   toTurkishLower,
   hasTurkishSpecificChars,
+  hasStrictTurkishChar,
   extractTurkishTokens,
 } from '../utils/turkishSearch';
 import {
@@ -50,6 +52,7 @@ interface IndexedOfflineItem {
   tNorm: string;
   tRawTokens: string[];
   tNormTokens: string[];
+  isPatched?: boolean;
 }
 
 /**
@@ -62,7 +65,7 @@ export const PREP_CARD_WORD_SET: Set<string> = (() => {
     s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   for (let i = 0; i < INITIAL_WORDS.length; i++) {
     const item = INITIAL_WORDS[i];
-    const w = item.word?.trim().toLowerCase();
+    const w = toEnglishLower((item.word || '').trim());
     if (w) {
       set.add(w);
       const plain = stripDiacritics(w);
@@ -70,7 +73,7 @@ export const PREP_CARD_WORD_SET: Set<string> = (() => {
     }
     if (Array.isArray(item.variants)) {
       for (let j = 0; j < item.variants.length; j++) {
-        const v = item.variants[j]?.trim().toLowerCase();
+        const v = toEnglishLower((item.variants[j] || '').trim());
         if (v) {
           set.add(v);
           const dotless = v.replace(/\.+$/, '');
@@ -85,7 +88,7 @@ export const PREP_CARD_WORD_SET: Set<string> = (() => {
 })();
 
 function normalizeTurkishPosLabel(token: string): string {
-  const lower = token.trim().toLocaleLowerCase('tr-TR');
+  const lower = toTurkishLower(token.trim());
   if (lower === 'fiil' || lower === 'verb' || lower === 'v') return 'Fiil';
   if (lower === 'isim' || lower === 'ad' || lower === 'noun' || lower === 'n') return 'İsim';
   if (lower === 'sıfat' || lower === 'sifat' || lower === 'adjective' || lower === 'adj') return 'Sıfat';
@@ -288,7 +291,7 @@ export function cleanAndDeduplicateOfflineDictionary(
     const tClean = entry.t.trim();
     if (!wClean || !tClean) continue;
 
-    const wLower = wClean.toLowerCase();
+    const wLower = toEnglishLower(wClean);
     const posTags = deduplicatePosTags(entry.p);
     const meanings = deduplicateMeaningList(tClean);
     if (meanings.length === 0) continue;
@@ -355,7 +358,7 @@ export function cleanAndDeduplicateOfflineDictionary(
   }
   for (let i = 0; i < INITIAL_WORDS.length; i++) {
     const pw = INITIAL_WORDS[i];
-    const pk = pw.word.trim().toLowerCase();
+    const pk = toEnglishLower(pw.word.trim());
     if (!pk) continue;
     const ms = deduplicateMeaningList(pw.trMeaning || pw.meaning || '');
     let set = rootMeaningMap.get(pk);
@@ -567,6 +570,7 @@ function createOfflineWordEntry(item: IndexedOfflineItem): WordEntry {
     isOfflineDict: true,
     offlinePosLabel: item.pLabel,
     isOnlineDict: false,
+    isPatched: Boolean(item.isPatched),
     status: 'calisiliyor',
   };
 }
@@ -587,6 +591,7 @@ class ExternalOfflineDictionary {
   private baseItems: IndexedOfflineItem[] = [];
   private baseByWordMap = new Map<string, IndexedOfflineItem>();
   private items: IndexedOfflineItem[] = [];
+  private patchedItems: IndexedOfflineItem[] = [];
   private byWordMap = new Map<string, IndexedOfflineItem>();
   private loadPromise: Promise<void> | null = null;
   private isLoaded = false;
@@ -616,6 +621,7 @@ class ExternalOfflineDictionary {
   private rebuildActiveIndex(notify: boolean): void {
     if (getWordPatchCount() === 0) {
       this.items = this.baseItems;
+      this.patchedItems = [];
       this.byWordMap = this.baseByWordMap;
       if (notify && this.isLoaded) {
         this.notifyListeners();
@@ -624,6 +630,7 @@ class ExternalOfflineDictionary {
     }
 
     const activeItems: IndexedOfflineItem[] = [];
+    const activePatchedItems: IndexedOfflineItem[] = [];
     const activeMap = new Map<string, IndexedOfflineItem>();
 
     for (let i = 0; i < this.baseItems.length; i++) {
@@ -653,6 +660,7 @@ class ExternalOfflineDictionary {
           ? nextTNorm.split(' ').filter(Boolean)
           : []
         : item.tNormTokens;
+      const isPatched = Boolean(patch.meaning || patch.type);
 
       const patchedItem: IndexedOfflineItem = {
         w: item.w,
@@ -665,9 +673,13 @@ class ExternalOfflineDictionary {
         tNorm: nextTNorm,
         tRawTokens: nextTRawTokens,
         tNormTokens: nextTNormTokens,
+        isPatched,
       };
 
       activeItems.push(patchedItem);
+      if (isPatched) {
+        activePatchedItems.push(patchedItem);
+      }
       activeMap.set(patchedItem.wLower, patchedItem);
     }
 
@@ -699,9 +711,11 @@ class ExternalOfflineDictionary {
         tNorm,
         tRawTokens,
         tNormTokens,
+        isPatched: true,
       };
 
       activeItems.push(syntheticItem);
+      activePatchedItems.push(syntheticItem);
       activeMap.set(key, syntheticItem);
       addedSynthetic = true;
     }
@@ -715,8 +729,9 @@ class ExternalOfflineDictionary {
     }
 
     this.items = activeItems;
+    this.patchedItems = activePatchedItems;
     this.byWordMap = activeMap;
-    if (notify && this.isLoaded) {
+    if (notify && (this.isLoaded || activeItems.length > 0)) {
       this.notifyListeners();
     }
   }
@@ -734,7 +749,7 @@ class ExternalOfflineDictionary {
       const tClean = entry.t.trim();
       if (!wClean || !tClean) continue;
 
-      const wLower = wClean.toLowerCase();
+      const wLower = toEnglishLower(wClean);
       if (PREP_CARD_WORD_SET.has(wLower) || map.has(wLower)) continue;
 
       const { pos, label } = mapOfflinePartOfSpeech(entry.p);
@@ -857,8 +872,20 @@ class ExternalOfflineDictionary {
     pLabel: string;
     pos: PartOfSpeech;
     t: string;
+    isPatched?: boolean;
   }> {
     return this.items;
+  }
+
+  public getPatchedEntriesForExport(): ReadonlyArray<{
+    w: string;
+    wLower: string;
+    pLabel: string;
+    pos: PartOfSpeech;
+    t: string;
+    isPatched?: boolean;
+  }> {
+    return this.patchedItems;
   }
 
   /**
@@ -868,7 +895,7 @@ class ExternalOfflineDictionary {
     if (!word) return null;
     const trimmed = word.trim();
     if (!trimmed) return null;
-    const keyEn = trimmed.toLocaleLowerCase('en-US');
+    const keyEn = toEnglishLower(trimmed);
     const keyNorm = normalizeForSearch(trimmed);
     const key = keyEn || keyNorm;
     if (!key || PREP_CARD_WORD_SET.has(key) || extraExcludedSet?.has(key)) {
@@ -896,9 +923,9 @@ class ExternalOfflineDictionary {
   public findExactInMemory(word: string, extraExcludedSet?: Set<string>): WordEntry | null {
     if (this.items.length === 0 || !word) return null;
     const trimmed = word.trim();
-    if (!trimmed || hasTurkishSpecificChars(trimmed)) return null;
+    if (!trimmed || hasStrictTurkishChar(trimmed)) return null;
 
-    const keyEn = trimmed.toLocaleLowerCase('en-US');
+    const keyEn = toEnglishLower(trimmed);
     const keyNorm = normalizeForSearch(trimmed);
     if (!keyEn && !keyNorm) return null;
 
@@ -991,12 +1018,15 @@ class ExternalOfflineDictionary {
    */
   public hasEnglishPrefixMatch(query: string, extraExcludedSet?: Set<string>): boolean {
     const trimmed = (query || '').trim();
-    if (!trimmed || this.items.length === 0 || hasTurkishSpecificChars(trimmed)) return false;
+    if (!trimmed || this.items.length === 0 || hasStrictTurkishChar(trimmed)) return false;
 
+    const queryEnLower = toEnglishLower(trimmed);
     const normQuery = normalizeForSearch(trimmed);
-    if (!normQuery) return false;
+    if (!queryEnLower && !normQuery) return false;
 
-    const exact = this.byWordMap.get(trimmed.toLocaleLowerCase('en-US')) || this.byWordMap.get(normQuery);
+    const exact =
+      (queryEnLower ? this.byWordMap.get(queryEnLower) : undefined) ||
+      (normQuery ? this.byWordMap.get(normQuery) : undefined);
     if (exact && !PREP_CARD_WORD_SET.has(exact.wLower) && !extraExcludedSet?.has(exact.wLower)) {
       return true;
     }
@@ -1004,7 +1034,10 @@ class ExternalOfflineDictionary {
     for (let i = 0; i < this.items.length; i++) {
       const item = this.items[i];
       if (PREP_CARD_WORD_SET.has(item.wLower) || extraExcludedSet?.has(item.wLower)) continue;
-      if (item.wNorm.startsWith(normQuery)) {
+      if (
+        (queryEnLower && item.wLower.startsWith(queryEnLower)) ||
+        (normQuery && item.wNorm.startsWith(normQuery))
+      ) {
         return true;
       }
     }
@@ -1079,16 +1112,18 @@ class ExternalOfflineDictionary {
     }
     if (this.items.length === 0) return [];
 
-    if (hasTurkishSpecificChars(trimmed)) return [];
+    if (hasStrictTurkishChar(trimmed)) return [];
 
-    const queryEnLower = trimmed.toLocaleLowerCase('en-US');
+    const queryEnLower = toEnglishLower(trimmed);
     const normQuery = normalizeForSearch(trimmed);
-    if (!normQuery) return [];
+    if (!queryEnLower && !normQuery) return [];
 
     const exactMatches: WordEntry[] = [];
     const prefixMatches: WordEntry[] = [];
 
-    const exactItem = this.byWordMap.get(queryEnLower) || this.byWordMap.get(normQuery);
+    const exactItem =
+      (queryEnLower ? this.byWordMap.get(queryEnLower) : undefined) ||
+      (normQuery ? this.byWordMap.get(normQuery) : undefined);
     if (
       exactItem &&
       !PREP_CARD_WORD_SET.has(exactItem.wLower) &&
@@ -1102,7 +1137,10 @@ class ExternalOfflineDictionary {
       if (item.wLower === queryEnLower || item.wNorm === normQuery) continue;
       if (PREP_CARD_WORD_SET.has(item.wLower) || extraExcludedSet?.has(item.wLower)) continue;
 
-      if (item.wNorm.startsWith(normQuery)) {
+      if (
+        (queryEnLower && item.wLower.startsWith(queryEnLower)) ||
+        (normQuery && item.wNorm.startsWith(normQuery))
+      ) {
         prefixMatches.push(createOfflineWordEntry(item));
         if (exactMatches.length + prefixMatches.length >= maxResults) {
           break;
@@ -1194,18 +1232,22 @@ class ExternalOfflineDictionary {
     }
     if (this.items.length === 0) return [];
 
+    const queryEnLower = toEnglishLower(trimmed);
     const queryTrLower = toTurkishLower(trimmed);
     const normQuery = normalizeForSearch(trimmed);
     const queryHasTurkish = hasTurkishSpecificChars(trimmed);
-    if (!normQuery) return [];
+    const queryHasStrictTurkish = hasStrictTurkishChar(trimmed);
+    if (!normQuery && !queryEnLower) return [];
 
     const exactMatches: WordEntry[] = [];
     const prefixMatches: WordEntry[] = [];
     const turkishMatches: WordEntry[] = [];
 
-    // 1. O(1) exact English lookup (only if no Turkish-specific chars)
-    if (!queryHasTurkish) {
-      const exactItem = this.byWordMap.get(normQuery);
+    // 1. O(1) exact English lookup (only if no strictly Turkish chars)
+    if (!queryHasStrictTurkish) {
+      const exactItem =
+        (queryEnLower ? this.byWordMap.get(queryEnLower) : undefined) ||
+        (normQuery ? this.byWordMap.get(normQuery) : undefined);
       if (
         exactItem &&
         !PREP_CARD_WORD_SET.has(exactItem.wLower) &&
@@ -1223,10 +1265,14 @@ class ExternalOfflineDictionary {
     // 2. Scan length-sorted items: shortest English prefix matches are guaranteed to be collected first!
     for (let i = 0; i < this.items.length; i++) {
       const item = this.items[i];
-      if (!queryHasTurkish && item.wNorm === normQuery) continue;
+      if (!queryHasStrictTurkish && (item.wLower === queryEnLower || item.wNorm === normQuery)) continue;
       if (PREP_CARD_WORD_SET.has(item.wLower) || extraExcludedSet?.has(item.wLower)) continue;
 
-      if (!queryHasTurkish && item.wNorm.startsWith(normQuery)) {
+      if (
+        !queryHasStrictTurkish &&
+        ((queryEnLower && item.wLower.startsWith(queryEnLower)) ||
+          (normQuery && item.wNorm.startsWith(normQuery)))
+      ) {
         if (prefixMatches.length < maxResults) {
           prefixMatches.push(createOfflineWordEntry(item));
         }

@@ -1,7 +1,9 @@
 import { WordEntry } from '../types';
 import {
+  toEnglishLower,
   toTurkishLower,
   hasTurkishSpecificChars,
+  hasStrictTurkishChar,
   normalizeForSearch,
   extractTurkishTokens,
   getWordSearchIndex,
@@ -17,6 +19,7 @@ export interface TurkishGroupedRow {
   matchTier: 1 | 2 | 3; // 1 = exact, 2 = direct startsWith, 3 = secondary word-start
   isExactDiacritic: boolean;
   hasAcademic: boolean;
+  isPatched?: boolean;
 }
 
 /**
@@ -116,28 +119,28 @@ export function detectSearchDirection(
   const trimmed = rawQuery.trim();
   if (!trimmed) return 'en-tr';
 
-  // Rule (a): Any Turkish-specific character immediately selects TR->EN
-  if (hasTurkishSpecificChars(trimmed)) {
+  // Rule (a): Any strictly Turkish character (excluding capital 'İ') immediately selects TR->EN
+  if (hasStrictTurkishChar(trimmed)) {
     return 'tr-en';
   }
 
-  const queryEnLower = trimmed.toLocaleLowerCase('en-US');
+  const queryEnLower = toEnglishLower(trimmed);
   const queryTrLower = toTurkishLower(trimmed);
   const normQuery = normalizeForSearch(trimmed);
-  if (!normQuery) return 'en-tr';
+  if (!normQuery && !queryEnLower) return 'en-tr';
 
-  // Rule (b): Exact English headword match (===, en-US lowercase) in Tier 1 (prepCardWords) -> 'en-tr'
+  // Rule (b): Exact English headword match (===, English lowercase) in Tier 1 (prepCardWords) -> 'en-tr'
   // Also tracks Tier 1 English prefix match in the same pass to avoid scanning prepCardWords twice.
   let hasEnPrefix = false;
   for (let i = 0; i < prepCardWords.length; i++) {
     const entry = prepCardWords[i];
-    const itemEnLower = (entry.word || '').trim().toLocaleLowerCase('en-US');
+    const itemEnLower = toEnglishLower((entry.word || '').trim());
     if (itemEnLower === queryEnLower) {
       return 'en-tr';
     }
     if (Array.isArray(entry.variants) && entry.variants.length > 0) {
       for (let v = 0; v < entry.variants.length; v++) {
-        if ((entry.variants[v] || '').trim().toLocaleLowerCase('en-US') === queryEnLower) {
+        if (toEnglishLower((entry.variants[v] || '').trim()) === queryEnLower) {
           return 'en-tr';
         }
       }
@@ -145,8 +148,10 @@ export function detectSearchDirection(
     if (!hasEnPrefix) {
       const idx = getWordSearchIndex(entry);
       if (
-        idx.wordNorm.startsWith(normQuery) ||
-        idx.variantNorms.some((vn) => vn.startsWith(normQuery))
+        (queryEnLower && itemEnLower.startsWith(queryEnLower)) ||
+        (normQuery && idx.wordNorm.startsWith(normQuery)) ||
+        (queryEnLower && idx.variantLowers.some((vl) => vl.startsWith(queryEnLower))) ||
+        (normQuery && idx.variantNorms.some((vn) => vn.startsWith(normQuery)))
       ) {
         hasEnPrefix = true;
       }
@@ -176,7 +181,7 @@ export function detectSearchDirection(
   const exactOfflineEn = offlineDictionary.findExactInMemory(trimmed, prepCardWordSet);
   if (
     exactOfflineEn &&
-    (exactOfflineEn.word || '').trim().toLocaleLowerCase('en-US') === queryEnLower
+    toEnglishLower((exactOfflineEn.word || '').trim()) === queryEnLower
   ) {
     return 'en-tr';
   }
@@ -220,6 +225,11 @@ export function detectSearchDirection(
   }
 
   if (offlineDictionary.hasTurkishMatch(trimmed, prepCardWordSet)) {
+    return 'tr-en';
+  }
+
+  // If no English match exists and the query contains capital 'İ', fall back to TR->EN
+  if (hasTurkishSpecificChars(trimmed)) {
     return 'tr-en';
   }
 
@@ -356,14 +366,15 @@ function evaluateTurkishPiece(
 interface CandidateWordRecord {
   entry: WordEntry;
   isAcademic: boolean;
+  isPatched: boolean;
   senseIndex: number;
   totalSenses: number;
 }
 
 /**
  * Splits Turkish meanings outside parentheses, filters by strict startsWith (exact === first),
- * deduplicates & groups up to 16 English equivalents under each unique Turkish row,
- * prioritizes Tier 1 academic words over Tier 2 general offline dictionary words,
+ * deduplicates & groups up to 16 English equivalents under each unique Turkish row (exempting patched entries),
+ * prioritizes patched and Tier 1 academic words over Tier 2 general offline dictionary words,
  * and falls back to at most 4 similar/containing rows ONLY when 0 direct startsWith matches exist.
  */
 export function buildTurkishGroupedResults(
@@ -391,6 +402,7 @@ export function buildTurkishGroupedResults(
     bestKind: TurkishMatchKind;
     isExactDiacritic: boolean;
     hasAcademic: boolean;
+    hasPatched: boolean;
     wordsByEnKey: Map<string, CandidateWordRecord>;
   }
 
@@ -402,7 +414,7 @@ export function buildTurkishGroupedResults(
       const meaningRaw = (entry.trMeaning || entry.meaning || '').trim();
       if (!meaningRaw) continue;
 
-      const enKey = (entry.word || '').trim().toLocaleLowerCase('en-US');
+      const enKey = toEnglishLower((entry.word || '').trim());
       if (!enKey) continue;
 
       const isAcademic =
@@ -411,6 +423,7 @@ export function buildTurkishGroupedResults(
           !entry.id.startsWith('offline_') &&
           !entry.isOnlineDict &&
           prepCardWordSet.has(enKey));
+      const isPatched = Boolean(entry.isPatched);
 
       const pieces = splitTurkishSensesOutsideParens(meaningRaw);
 
@@ -439,6 +452,7 @@ export function buildTurkishGroupedResults(
             bestKind: evaluation.kind,
             isExactDiacritic: evaluation.isExactDiacritic,
             hasAcademic: isAcademic,
+            hasPatched: isPatched,
             wordsByEnKey: new Map(),
           };
           groups.set(groupKey, group);
@@ -451,6 +465,9 @@ export function buildTurkishGroupedResults(
           }
           if (evaluation.isExactDiacritic && !group.isExactDiacritic) {
             group.isExactDiacritic = true;
+          }
+          if (isPatched) {
+            group.hasPatched = true;
           }
           if (isAcademic) {
             group.hasAcademic = true;
@@ -466,16 +483,20 @@ export function buildTurkishGroupedResults(
           group.wordsByEnKey.set(enKey, {
             entry,
             isAcademic,
+            isPatched,
             senseIndex: sIdx,
             totalSenses: pieces.length,
           });
         } else if (
-          (isAcademic && !existingRec.isAcademic) ||
-          (isAcademic === existingRec.isAcademic && sIdx < existingRec.senseIndex)
+          (isPatched && !existingRec.isPatched) ||
+          (isPatched === existingRec.isPatched &&
+            ((isAcademic && !existingRec.isAcademic) ||
+              (isAcademic === existingRec.isAcademic && sIdx < existingRec.senseIndex)))
         ) {
           group.wordsByEnKey.set(enKey, {
             entry,
             isAcademic,
+            isPatched,
             senseIndex: sIdx,
             totalSenses: pieces.length,
           });
@@ -497,6 +518,11 @@ export function buildTurkishGroupedResults(
 
   for (const acc of groups.values()) {
     const sortedRecords = Array.from(acc.wordsByEnKey.values()).sort((a, b) => {
+      // 0. Patched entries (Google Sheets add/update) always come first
+      if (a.isPatched !== b.isPatched) {
+        return a.isPatched ? -1 : 1;
+      }
+
       // 1. Academic (Tier 1) ahead of general offline dictionary (Tier 2)
       if (a.isAcademic !== b.isAcademic) {
         return a.isAcademic ? -1 : 1;
@@ -527,13 +553,20 @@ export function buildTurkishGroupedResults(
       return a.entry.word.trim().localeCompare(b.entry.word.trim(), 'en', { sensitivity: 'base' });
     });
 
+    // Exempt patched records from the 16-item truncation cap while keeping total <= 16 when patched <= 16
+    const patchedRecords = sortedRecords.filter((r) => r.isPatched);
+    const regularRecords = sortedRecords.filter((r) => !r.isPatched);
+    const regularQuota = Math.max(0, MAX_ENGLISH_EQUIVALENTS_PER_ROW - patchedRecords.length);
+    const finalRecords = [...patchedRecords, ...regularRecords.slice(0, regularQuota)];
+
     const row: TurkishGroupedRow = {
       key: acc.key,
       displayTr: acc.displayTr,
-      words: sortedRecords.slice(0, MAX_ENGLISH_EQUIVALENTS_PER_ROW).map((r) => r.entry),
+      words: finalRecords.map((r) => r.entry),
       matchTier: acc.bestTier,
       isExactDiacritic: acc.isExactDiacritic,
       hasAcademic: acc.hasAcademic,
+      isPatched: acc.hasPatched,
     };
 
     if (acc.bestKind === 'exact') {
@@ -558,6 +591,7 @@ export function buildTurkishGroupedResults(
   const sortDirectBucket = (list: TurkishGroupedRow[]) => {
     list.sort((a, b) => {
       if (a.matchTier !== b.matchTier) return a.matchTier - b.matchTier;
+      if (Boolean(a.isPatched) !== Boolean(b.isPatched)) return a.isPatched ? -1 : 1;
       if (a.isExactDiacritic !== b.isExactDiacritic) return a.isExactDiacritic ? -1 : 1;
       const lenDiff = a.displayTr.length - b.displayTr.length;
       if (lenDiff !== 0) return lenDiff;
@@ -568,6 +602,7 @@ export function buildTurkishGroupedResults(
 
   const sortSecondaryBucket = (list: TurkishGroupedRow[]) => {
     list.sort((a, b) => {
+      if (Boolean(a.isPatched) !== Boolean(b.isPatched)) return a.isPatched ? -1 : 1;
       if (a.isExactDiacritic !== b.isExactDiacritic) return a.isExactDiacritic ? -1 : 1;
       if (a.hasAcademic !== b.hasAcademic) return a.hasAcademic ? -1 : 1;
       const lenDiff = a.displayTr.length - b.displayTr.length;
@@ -631,15 +666,14 @@ export function buildTurkishGroupedResults(
 function scoreEnglishMatch(
   item: WordEntry,
   queryEnLower: string,
-  queryTrLower: string,
   normQuery: string
 ): number {
   const idx = getWordSearchIndex(item);
-  const wordEnLower = (item.word || '').trim().toLocaleLowerCase('en-US');
+  const wordEnLower = toEnglishLower((item.word || '').trim());
 
   if (
     wordEnLower === queryEnLower ||
-    idx.wordLower === queryTrLower ||
+    idx.wordLower === queryEnLower ||
     (normQuery !== '' && idx.wordNorm === normQuery) ||
     idx.variantLowers.some((vl) => vl === queryEnLower) ||
     (normQuery !== '' && idx.variantNorms.some((vn) => vn === normQuery))
@@ -649,7 +683,7 @@ function scoreEnglishMatch(
 
   if (
     wordEnLower.startsWith(queryEnLower) ||
-    idx.wordLower.startsWith(queryTrLower) ||
+    idx.wordLower.startsWith(queryEnLower) ||
     (normQuery !== '' && idx.wordNorm.startsWith(normQuery)) ||
     idx.variantLowers.some((vl) => vl.startsWith(queryEnLower)) ||
     (normQuery !== '' && idx.variantNorms.some((vn) => vn.startsWith(normQuery)))
@@ -673,8 +707,7 @@ export function rankEnglishResults(
   const trimmed = rawQuery.trim();
   if (!trimmed) return [];
 
-  const queryEnLower = trimmed.toLocaleLowerCase('en-US');
-  const queryTrLower = toTurkishLower(trimmed);
+  const queryEnLower = toEnglishLower(trimmed);
   const normQuery = normalizeForSearch(trimmed);
 
   // Deduplicate by normalized English word, preferring non-offline academic entries
@@ -682,7 +715,7 @@ export function rankEnglishResults(
   for (let i = 0; i < candidates.length; i++) {
     const item = candidates[i];
     const key =
-      (item.word || '').trim().toLocaleLowerCase('en-US') ||
+      toEnglishLower((item.word || '').trim()) ||
       normalizeForSearch(item.word || '') ||
       toTurkishLower((item.word || '').trim());
     if (!key) continue;
@@ -701,8 +734,8 @@ export function rankEnglishResults(
   const uniqueList = Array.from(byWord.values());
 
   return uniqueList.sort((a, b) => {
-    const scoreA = scoreEnglishMatch(a, queryEnLower, queryTrLower, normQuery);
-    const scoreB = scoreEnglishMatch(b, queryEnLower, queryTrLower, normQuery);
+    const scoreA = scoreEnglishMatch(a, queryEnLower, normQuery);
+    const scoreB = scoreEnglishMatch(b, queryEnLower, normQuery);
     if (scoreA !== scoreB) return scoreB - scoreA;
 
     const aIsAcademic = !a.isOfflineDict && !a.id.startsWith('offline_') && !a.isOnlineDict;

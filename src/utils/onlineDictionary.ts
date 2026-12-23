@@ -1,4 +1,5 @@
 import { WordEntry, PartOfSpeech } from '../types';
+import { toEnglishLower } from './turkishSearch';
 
 export interface OnlineLookupResponse {
   result: WordEntry | null;
@@ -49,7 +50,7 @@ export function purgeLegacyOnlineDictionaryCache(): void {
 purgeLegacyOnlineDictionaryCache();
 
 function normalizeOnlineKey(word: string): string {
-  return word.toLowerCase().trim();
+  return toEnglishLower((word || '').trim());
 }
 
 function mapApiPartOfSpeech(rawPos?: string): PartOfSpeech {
@@ -236,12 +237,12 @@ export async function lookupOnlineDictionary(
   }
 
   try {
-    const encoded = encodeURIComponent(cleanWord);
+    const encoded = encodeURIComponent(key);
     const dictPromise = fetch(
       `https://api.dictionaryapi.dev/api/v2/entries/en/${encoded}`,
       { signal }
     );
-    const trWordPromise = translateEnToTr(cleanWord, signal);
+    const trWordPromise = translateEnToTr(key, signal);
 
     const [dictRes, initialTrMeaning] = await Promise.all([dictPromise, trWordPromise]);
 

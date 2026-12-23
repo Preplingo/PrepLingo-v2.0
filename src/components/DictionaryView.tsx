@@ -18,8 +18,10 @@ import { WordEntry, CefrFilter, PosFilter, WordStatus, PartOfSpeech, CefrLevel }
 import {
   getWordSearchIndex,
   normalizeForSearch,
+  toEnglishLower,
   toTurkishLower,
   hasTurkishSpecificChars,
+  hasStrictTurkishChar,
 } from '../utils/turkishSearch';
 import { registerBackHandler, notifyOverlayOpened } from '../utils/backButtonGuard';
 import { getCefrBadgeClass, getPosBadgeClass, getPosTurkishLabel } from '../utils/themeBadges';
@@ -49,6 +51,7 @@ import {
   getWordPatchesVersion,
   isWordHiddenByPatch,
   subscribeWordPatches,
+  WORD_PATCHES_UPDATED_EVENT,
 } from '../services/wordPatches';
 import { ReportFlagButton, buildReportWordPayload } from './ReportWordModal';
 import { DailyDiscoveryCards } from './DailyDiscoveryCards';
@@ -414,6 +417,7 @@ function buildHomographOfflineWordEntry(item: {
   pLabel: string;
   pos: PartOfSpeech;
   t: string;
+  isPatched?: boolean;
 }): WordEntry {
   const shortType: PartOfSpeech =
     item.pos === 'adjective' ? 'adj' : item.pos === 'adverb' ? 'adv' : item.pos;
@@ -440,6 +444,7 @@ function buildHomographOfflineWordEntry(item: {
     isOfflineDict: true,
     offlinePosLabel: item.pLabel,
     isOnlineDict: false,
+    isPatched: Boolean(item.isPatched),
     status: 'calisiliyor',
   };
 }
@@ -447,7 +452,14 @@ function buildHomographOfflineWordEntry(item: {
 function buildHomographTurkishRows(
   queryTrLower: string,
   prepWords: WordEntry[],
-  offlineItems: ReadonlyArray<{ w: string; wLower: string; pLabel: string; pos: PartOfSpeech; t: string }>,
+  offlineItems: ReadonlyArray<{
+    w: string;
+    wLower: string;
+    pLabel: string;
+    pos: PartOfSpeech;
+    t: string;
+    isPatched?: boolean;
+  }>,
   hydrate: (entry: WordEntry) => WordEntry
 ): TurkishGroupedRow[] {
   if (!queryTrLower) return [];
@@ -455,6 +467,7 @@ function buildHomographTurkishRows(
   interface HomographCandidate {
     entry: WordEntry;
     isAcademic: boolean;
+    isPatched: boolean;
     senseIndex: number;
     startsWithToken: boolean;
   }
@@ -463,6 +476,7 @@ function buildHomographTurkishRows(
     key: string;
     displayTr: string;
     hasAcademic: boolean;
+    hasPatched: boolean;
     startsWithToken: boolean;
     wordsByEnKey: Map<string, HomographCandidate>;
   }
@@ -479,8 +493,9 @@ function buildHomographTurkishRows(
     startsWithToken: boolean
   ) => {
     const groupKey = toHomographTrLower(piece);
-    const enKey = (entry.word || '').trim().toLocaleLowerCase('en-US');
+    const enKey = toEnglishLower((entry.word || '').trim());
     if (!groupKey || !enKey) return;
+    const isPatched = Boolean(entry.isPatched);
 
     let acc = bucket.get(groupKey);
     if (!acc) {
@@ -488,24 +503,29 @@ function buildHomographTurkishRows(
         key: groupKey,
         displayTr: piece,
         hasAcademic: isAcademic,
+        hasPatched: isPatched,
         startsWithToken,
         wordsByEnKey: new Map(),
       };
       bucket.set(groupKey, acc);
     } else {
       if (isAcademic) acc.hasAcademic = true;
+      if (isPatched) acc.hasPatched = true;
       if (startsWithToken) acc.startsWithToken = true;
     }
 
     const existing = acc.wordsByEnKey.get(enKey);
     if (
       !existing ||
-      (isAcademic && !existing.isAcademic) ||
-      (isAcademic === existing.isAcademic && senseIndex < existing.senseIndex)
+      (isPatched && !existing.isPatched) ||
+      (isPatched === existing.isPatched &&
+        ((isAcademic && !existing.isAcademic) ||
+          (isAcademic === existing.isAcademic && senseIndex < existing.senseIndex)))
     ) {
       acc.wordsByEnKey.set(enKey, {
         entry,
         isAcademic,
+        isPatched,
         senseIndex,
         startsWithToken,
       });
@@ -554,6 +574,7 @@ function buildHomographTurkishRows(
   const rows: (TurkishGroupedRow & { _startsWithToken: boolean })[] = [];
   for (const acc of chosenBucket.values()) {
     const sortedWords = Array.from(acc.wordsByEnKey.values()).sort((a, b) => {
+      if (a.isPatched !== b.isPatched) return a.isPatched ? -1 : 1;
       if (a.isAcademic !== b.isAcademic) return a.isAcademic ? -1 : 1;
       const aPrimary = a.senseIndex === 0 ? 0 : a.senseIndex === 1 ? 1 : 2;
       const bPrimary = b.senseIndex === 0 ? 0 : b.senseIndex === 1 ? 1 : 2;
@@ -573,11 +594,13 @@ function buildHomographTurkishRows(
       matchTier,
       isExactDiacritic: true,
       hasAcademic: acc.hasAcademic,
+      isPatched: acc.hasPatched,
       _startsWithToken: acc.startsWithToken,
     });
   }
 
   rows.sort((a, b) => {
+    if (Boolean(a.isPatched) !== Boolean(b.isPatched)) return a.isPatched ? -1 : 1;
     if (a._startsWithToken !== b._startsWithToken) return a._startsWithToken ? -1 : 1;
     if (a.hasAcademic !== b.hasAcademic) return a.hasAcademic ? -1 : 1;
     const lenDiff = a.displayTr.length - b.displayTr.length;
@@ -619,14 +642,29 @@ const MAX_OFFLINE_TR_SECONDARY_CANDIDATES = 32;
  */
 function collectInMemoryOfflineTurkishCandidates(
   rawQuery: string,
-  offlineItems: ReadonlyArray<{ w: string; wLower: string; pLabel: string; pos: PartOfSpeech; t: string }>,
+  offlineItems: ReadonlyArray<{
+    w: string;
+    wLower: string;
+    pLabel: string;
+    pos: PartOfSpeech;
+    t: string;
+    isPatched?: boolean;
+  }>,
   posFilter: PosFilter,
   excludeWordSet: Set<string>,
   hydrate: (entry: WordEntry) => WordEntry,
-  maxRawRecords: number = MAX_OFFLINE_TR_RAW_SCAN_RECORDS
+  maxRawRecords: number = MAX_OFFLINE_TR_RAW_SCAN_RECORDS,
+  patchedItems: ReadonlyArray<{
+    w: string;
+    wLower: string;
+    pLabel: string;
+    pos: PartOfSpeech;
+    t: string;
+    isPatched?: boolean;
+  }> = []
 ): WordEntry[] {
   const trimmed = rawQuery.trim();
-  if (!trimmed || offlineItems.length === 0) return [];
+  if (!trimmed || (offlineItems.length === 0 && patchedItems.length === 0)) return [];
 
   const queryTrLower = toTurkishLower(trimmed);
   const normQuery = normalizeForSearch(trimmed);
@@ -634,14 +672,18 @@ function collectInMemoryOfflineTurkishCandidates(
 
   const queryHasTurkish = hasTurkishSpecificChars(trimmed);
 
-  const exactItems: Array<{ w: string; wLower: string; pLabel: string; pos: PartOfSpeech; t: string }> = [];
-  const startsWithItems: Array<{ w: string; wLower: string; pLabel: string; pos: PartOfSpeech; t: string }> = [];
-  const secondaryItems: Array<{ w: string; wLower: string; pLabel: string; pos: PartOfSpeech; t: string }> = [];
+  type OfflineItemLike = {
+    w: string;
+    wLower: string;
+    pLabel: string;
+    pos: PartOfSpeech;
+    t: string;
+    isPatched?: boolean;
+  };
 
-  for (let i = 0; i < offlineItems.length; i++) {
-    const item = offlineItems[i];
-    if (!item.t) continue;
-    if (excludeWordSet.has(item.wLower)) continue;
+  const evaluateItemTier = (item: OfflineItemLike): 0 | 1 | 2 | 3 => {
+    if (!item.t) return 0;
+    if (excludeWordSet.has(item.wLower)) return 0;
 
     if (posFilter !== 'all') {
       const itemPos = item.pos;
@@ -649,15 +691,15 @@ function collectInMemoryOfflineTurkishCandidates(
         itemPos === posFilter ||
         (posFilter === 'adjective' && itemPos === 'adj') ||
         (posFilter === 'adverb' && itemPos === 'adv');
-      if (!matchesPos) continue;
+      if (!matchesPos) return 0;
     }
 
     const tTrLower = toTurkishLower(item.t);
     if (queryHasTurkish) {
-      if (!tTrLower.includes(queryTrLower)) continue;
+      if (!tTrLower.includes(queryTrLower)) return 0;
     } else if (!tTrLower.includes(queryTrLower)) {
       const tNorm = normalizeForSearch(item.t);
-      if (!normQuery || !tNorm.includes(normQuery)) continue;
+      if (!normQuery || !tNorm.includes(normQuery)) return 0;
     }
 
     const pieces = splitTurkishSensesOutsideParens(item.t);
@@ -670,8 +712,7 @@ function collectInMemoryOfflineTurkishCandidates(
       const pieceCleanLower = pieceLower.replace(/^\([^)]*\)\s*/, '').trim();
 
       if (pieceLower === queryTrLower || pieceCleanLower === queryTrLower) {
-        bestTier = 1;
-        break;
+        return 1;
       }
 
       if (pieceLower.startsWith(queryTrLower) || pieceCleanLower.startsWith(queryTrLower)) {
@@ -683,8 +724,7 @@ function collectInMemoryOfflineTurkishCandidates(
         const pieceNorm = normalizeForSearch(piece);
         const pieceCleanNorm = normalizeForSearch(piece.replace(/^\([^)]*\)\s*/, '').trim());
         if (pieceNorm === normQuery || pieceCleanNorm === normQuery) {
-          bestTier = 1;
-          break;
+          return 1;
         }
         if (pieceNorm.startsWith(normQuery) || pieceCleanNorm.startsWith(normQuery)) {
           if (bestTier === 0 || bestTier > 2) bestTier = 2;
@@ -697,6 +737,39 @@ function collectInMemoryOfflineTurkishCandidates(
         bestTier = 3;
       }
     }
+
+    return bestTier;
+  };
+
+  // Always collect patched items first (exempt from the 300-record scan cap)
+  const patchedExactItems: OfflineItemLike[] = [];
+  const patchedStartsWithItems: OfflineItemLike[] = [];
+  const patchedSecondaryItems: OfflineItemLike[] = [];
+  const patchedSeen = new Set<string>();
+
+  for (let i = 0; i < patchedItems.length; i++) {
+    const item = patchedItems[i];
+    const bestTier = evaluateItemTier(item);
+    if (bestTier === 0) continue;
+    patchedSeen.add(item.wLower);
+    if (bestTier === 1) {
+      patchedExactItems.push(item);
+    } else if (bestTier === 2) {
+      patchedStartsWithItems.push(item);
+    } else {
+      patchedSecondaryItems.push(item);
+    }
+  }
+
+  const exactItems: OfflineItemLike[] = [];
+  const startsWithItems: OfflineItemLike[] = [];
+  const secondaryItems: OfflineItemLike[] = [];
+
+  for (let i = 0; i < offlineItems.length; i++) {
+    const item = offlineItems[i];
+    if (patchedSeen.has(item.wLower)) continue;
+    const bestTier = evaluateItemTier(item);
+    if (bestTier === 0) continue;
 
     if (bestTier === 1) {
       if (exactItems.length < maxRawRecords) {
@@ -711,6 +784,8 @@ function collectInMemoryOfflineTurkishCandidates(
       }
     } else if (
       bestTier === 3 &&
+      patchedExactItems.length === 0 &&
+      patchedStartsWithItems.length === 0 &&
       exactItems.length === 0 &&
       startsWithItems.length === 0 &&
       secondaryItems.length < MAX_OFFLINE_TR_SECONDARY_CANDIDATES
@@ -719,10 +794,19 @@ function collectInMemoryOfflineTurkishCandidates(
     }
   }
 
-  const selectedRaw =
-    exactItems.length > 0 || startsWithItems.length > 0
-      ? [...exactItems, ...startsWithItems].slice(0, maxRawRecords)
-      : secondaryItems.slice(0, MAX_OFFLINE_TR_SECONDARY_CANDIDATES);
+  const hasDirect =
+    patchedExactItems.length > 0 ||
+    patchedStartsWithItems.length > 0 ||
+    exactItems.length > 0 ||
+    startsWithItems.length > 0;
+
+  const selectedRaw = hasDirect
+    ? [
+        ...patchedExactItems,
+        ...patchedStartsWithItems,
+        ...[...exactItems, ...startsWithItems].slice(0, maxRawRecords),
+      ]
+    : [...patchedSecondaryItems, ...secondaryItems.slice(0, MAX_OFFLINE_TR_SECONDARY_CANDIDATES)];
 
   return selectedRaw.map((item) => hydrate(buildHomographOfflineWordEntry(item)));
 }
@@ -756,9 +840,57 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
   }, []);
 
   useEffect(() => {
-    return subscribeWordPatches(() => {
+    const syncPatchState = () => {
       setWordPatchVersion(getWordPatchesVersion());
-    });
+    };
+
+    const unsubscribe = subscribeWordPatches(syncPatchState);
+
+    const handlePatchesUpdated = () => {
+      syncPatchState();
+      // Silently refresh any currently focused dropdown card or open detail modal without touching searchQuery/cursor
+      setSelectedDropdownItem((prev) => {
+        if (!prev) return prev;
+        const patchedWord = applyPatchToWordEntry(prev.word);
+        if (!patchedWord) return null;
+        const patchedSiblings = prev.siblingWords
+          ? prev.siblingWords
+              .map((sib) => applyPatchToWordEntry(sib))
+              .filter((sib): sib is WordEntry => sib !== null)
+          : undefined;
+        return {
+          ...prev,
+          word: patchedWord,
+          siblingWords: patchedSiblings,
+        };
+      });
+      setDetailModalState((prev) => {
+        if (!prev) return prev;
+        const patchedWord = applyPatchToWordEntry(prev.word);
+        if (!patchedWord) return null;
+        const patchedSiblings = prev.siblingWords
+          ? prev.siblingWords
+              .map((sib) => applyPatchToWordEntry(sib))
+              .filter((sib): sib is WordEntry => sib !== null)
+          : undefined;
+        return {
+          ...prev,
+          word: patchedWord,
+          siblingWords: patchedSiblings,
+        };
+      });
+    };
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener(WORD_PATCHES_UPDATED_EVENT, handlePatchesUpdated);
+    }
+
+    return () => {
+      unsubscribe();
+      if (typeof window !== 'undefined') {
+        window.removeEventListener(WORD_PATCHES_UPDATED_EVENT, handlePatchesUpdated);
+      }
+    };
   }, []);
 
   // Live Prep Card words (excluding any bookmarked offline/online entries) with live word patches applied
@@ -785,10 +917,10 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
   const prepCardWordSet = useMemo(() => {
     const set = new Set<string>(PREP_CARD_WORD_SET);
     for (const w of prepCardWords) {
-      if (w.word) set.add(w.word.trim().toLowerCase());
+      if (w.word) set.add(toEnglishLower(w.word.trim()));
       if (Array.isArray(w.variants)) {
         for (const v of w.variants) {
-          if (v) set.add(v.trim().toLowerCase());
+          if (v) set.add(toEnglishLower(v.trim()));
         }
       }
     }
@@ -998,19 +1130,18 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
       return false;
     }
 
-    const queryEnLower = trimmedQuery.toLocaleLowerCase('en-US');
-    const queryTrLower = toTurkishLower(trimmedQuery);
+    const queryEnLower = toEnglishLower(trimmedQuery);
     const normQuery = normalizeForSearch(trimmedQuery);
     const queryTokens = normQuery ? normQuery.split(' ').filter(Boolean) : [];
     const isMultiWord = queryTokens.length > 1;
 
     const hasPrepEn = filteredPrep.some((item) => {
       const idx = getWordSearchIndex(item);
-      const itemEnLower = (item.word || '').trim().toLocaleLowerCase('en-US');
+      const itemEnLower = toEnglishLower((item.word || '').trim());
       if (
         itemEnLower === queryEnLower ||
         itemEnLower.startsWith(queryEnLower) ||
-        idx.wordLower.startsWith(queryTrLower) ||
+        idx.wordLower.startsWith(queryEnLower) ||
         idx.wordNorm.startsWith(normQuery) ||
         idx.variantLowers.some((vl) => vl === queryEnLower || vl.startsWith(queryEnLower)) ||
         (normQuery !== '' && idx.variantNorms.some((vn) => vn.startsWith(normQuery)))
@@ -1339,7 +1470,7 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
     for (let i = 0; i < words.length; i++) {
       const w = words[i];
       byId.set(w.id, w);
-      const key = (w.word || '').trim().toLocaleLowerCase('en-US');
+      const key = toEnglishLower((w.word || '').trim());
       if (key) {
         const existing = byWordLower.get(key);
         if (!existing || (w.isFavorite && !existing.isFavorite)) {
@@ -1363,7 +1494,7 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
       }
       return applyPatchToWordEntry(byIdMatch) ?? byIdMatch;
     }
-    const key = (entry.word || '').trim().toLocaleLowerCase('en-US');
+    const key = toEnglishLower((entry.word || '').trim());
     const byWordMatch = key ? savedWordsLookup.byWordLower.get(key) : undefined;
     if (byWordMatch) {
       if (entry.isOfflineDict || entry.isOnlineDict) {
@@ -1512,7 +1643,8 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
               posFilter,
               prepCardWordSet,
               hydrateEntry,
-              MAX_OFFLINE_TR_RAW_SCAN_RECORDS
+              MAX_OFFLINE_TR_RAW_SCAN_RECORDS,
+              offlineDictionary.getPatchedEntriesForExport()
             )
           : [];
 
@@ -1534,8 +1666,7 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
     }
 
     // EN -> TR mode
-    const queryEnLower = trimmedQuery.toLocaleLowerCase('en-US');
-    const queryTrLower = toTurkishLower(trimmedQuery);
+    const queryEnLower = toEnglishLower(trimmedQuery);
     const normQuery = normalizeForSearch(trimmedQuery);
     const queryTokens = normQuery ? normQuery.split(' ').filter(Boolean) : [];
     const isMultiWord = queryTokens.length > 1;
@@ -1543,11 +1674,11 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
     // STEP 1: Search Tier 1 (Hazırlık Kartları) for English headwords & variants (all word lengths supported)
     const prepEnMatches = filteredPrepBase.filter((item) => {
       const idx = getWordSearchIndex(item);
-      const itemEnLower = (item.word || '').trim().toLocaleLowerCase('en-US');
+      const itemEnLower = toEnglishLower((item.word || '').trim());
       if (
         itemEnLower === queryEnLower ||
         itemEnLower.startsWith(queryEnLower) ||
-        idx.wordLower.startsWith(queryTrLower) ||
+        idx.wordLower.startsWith(queryEnLower) ||
         idx.wordNorm.startsWith(normQuery) ||
         idx.variantLowers.some((vl) => vl === queryEnLower || vl.startsWith(queryEnLower)) ||
         (normQuery !== '' && idx.variantNorms.some((vn) => vn.startsWith(normQuery)))
@@ -1562,10 +1693,10 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
 
     const hasTier1ExactEn = prepEnMatches.some((item) => {
       const idx = getWordSearchIndex(item);
-      const itemEnLower = (item.word || '').trim().toLocaleLowerCase('en-US');
+      const itemEnLower = toEnglishLower((item.word || '').trim());
       return (
         itemEnLower === queryEnLower ||
-        idx.wordLower === queryTrLower ||
+        idx.wordLower === queryEnLower ||
         (normQuery !== '' && idx.wordNorm === normQuery) ||
         idx.variantLowers.some((vl) => vl === queryEnLower) ||
         (normQuery !== '' && idx.variantNorms.some((vn) => vn === normQuery))
@@ -1577,14 +1708,14 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
       if (!canUseOfflineDict || trimmedQuery.length < 2) return [];
       const existingKeys = new Set<string>();
       for (let i = 0; i < existingEntries.length; i++) {
-        const key = (existingEntries[i].word || '').trim().toLocaleLowerCase('en-US');
+        const key = toEnglishLower((existingEntries[i].word || '').trim());
         if (key) existingKeys.add(key);
       }
 
       const rawMatches = searchOfflineDictionaryEnglish(trimmedQuery, 50, prepCardWordSet)
         .filter((item) => {
           if (!matchesPartOfSpeechFilter(item, posFilter)) return false;
-          const key = (item.word || '').trim().toLocaleLowerCase('en-US');
+          const key = toEnglishLower((item.word || '').trim());
           return key !== '' && !existingKeys.has(key);
         })
         .map((entry) => hydrateEntry(entry));
@@ -1685,7 +1816,7 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
     if (isTier1Hit) return true;
     const trimmed = searchQuery.trim();
     if (!trimmed) return false;
-    const queryTrLower = toTurkishLower(trimmed);
+    const queryEnLower = toEnglishLower(trimmed);
     const normQuery = normalizeForSearch(trimmed);
 
     if (effectiveDirection === 'tr-en') {
@@ -1694,7 +1825,7 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
 
     return offlineEnglishRows.some((w) => {
       const idx = getWordSearchIndex(w);
-      return idx.wordLower === queryTrLower || (normQuery !== '' && idx.wordNorm === normQuery);
+      return idx.wordLower === queryEnLower || (normQuery !== '' && idx.wordNorm === normQuery);
     });
   }, [isTier1Hit, offlineEnglishRows, offlineTurkishRows, searchQuery, effectiveDirection]);
 
@@ -1707,10 +1838,10 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
         .filter((entry): entry is WordEntry => entry !== null);
       if (hydratedOnline.length === 0) return offlineEnglishRows;
       const onlineKeySet = new Set(
-        hydratedOnline.map((w) => toTurkishLower(w.word.trim()))
+        hydratedOnline.map((w) => toEnglishLower(w.word.trim()))
       );
       const remainingOffline = offlineEnglishRows.filter(
-        (w) => !onlineKeySet.has(toTurkishLower(w.word.trim()))
+        (w) => !onlineKeySet.has(toEnglishLower(w.word.trim()))
       );
       return [...remainingOffline, ...hydratedOnline];
     }
@@ -1765,7 +1896,7 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
       isHomographTrModeActive ||
       isTier1Hit ||
       effectiveDirection !== 'en-tr' ||
-      hasTurkishSpecificChars(trimmedQuery) ||
+      hasStrictTurkishChar(trimmedQuery) ||
       trimmedQuery.length < 2 ||
       hasExactLocalMatch ||
       isWordHiddenByPatch(trimmedQuery)
@@ -1949,7 +2080,7 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
     const trimmed = searchQuery.trim();
     if (
       effectiveDirection === 'en-tr' &&
-      !hasTurkishSpecificChars(trimmed) &&
+      !hasStrictTurkishChar(trimmed) &&
       trimmed.length >= 2 &&
       !hasExactLocalMatch
     ) {
@@ -2780,7 +2911,10 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
           <div>
             {offlineTurkishRows.slice(0, maxRows).map((group, rowIdx) => {
               const isActiveRow = activeRowIndex === rowIdx;
-              const displayedWords = group.words.slice(0, 16);
+              const patchedInGroup = group.words.filter((w) => w.isPatched);
+              const regularInGroup = group.words.filter((w) => !w.isPatched);
+              const regularQuota = Math.max(0, 16 - patchedInGroup.length);
+              const displayedWords = [...patchedInGroup, ...regularInGroup.slice(0, regularQuota)];
               const primaryWord = displayedWords[0];
 
               return (
@@ -3113,7 +3247,9 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
                   : 'pr-[134px] sm:pr-[140px]'
               }`}
               autoComplete="off"
-              spellCheck="false"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
             />
 
             {/* Right-side Controls: When empty -> [ 🎤 | İNG/TUR ] + Green →; When typing -> Clear × + Green → */}
@@ -3758,8 +3894,8 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
                     {focusedDropdownSiblings.map((sib) => {
                       const isActive =
                         sib.id === focusedDropdownWord.id ||
-                        sib.word.trim().toLocaleLowerCase('en-US') ===
-                          focusedDropdownWord.word.trim().toLocaleLowerCase('en-US');
+                        toEnglishLower(sib.word.trim()) ===
+                          toEnglishLower(focusedDropdownWord.word.trim());
                       return (
                         <button
                           key={sib.id}

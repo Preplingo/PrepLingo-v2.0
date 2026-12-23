@@ -7,6 +7,20 @@ const normCache = new Map<string, string>();
 const MAX_CACHE_SIZE = 4000;
 
 const TURKISH_SPECIFIC_CHAR_REGEX = /[çğıİöşüÇĞÖŞÜ]/;
+const STRICT_TURKISH_CHAR_REGEX = /[çğıöşüÇĞÖŞÜ]/;
+
+/**
+ * English-safe lowercase conversion that handles Turkish capital 'İ' (\u0130),
+ * decomposed 'I\u0307', and ASCII 'I' cleanly into 'i' without combining dot corruption.
+ */
+export function toEnglishLower(text: string): string {
+  if (!text) return '';
+  return text
+    .replace(/\u0130/g, 'i')
+    .replace(/I/g, 'i')
+    .toLocaleLowerCase('en-US')
+    .replace(/\u0307/g, '');
+}
 
 /**
  * Turkish-locale lowercase conversion that cleanly handles İ -> i and I -> ı
@@ -23,6 +37,15 @@ export function toTurkishLower(text: string): string {
 export function hasTurkishSpecificChars(text: string): boolean {
   if (!text) return false;
   return TURKISH_SPECIFIC_CHAR_REGEX.test(text);
+}
+
+/**
+ * Returns true if the input contains a strictly Turkish character excluding capital 'İ'
+ * (ç, ğ, ı, ö, ş, ü, Ç, Ğ, Ö, Ş, Ü) so mobile auto-capitalized 'İ' does not block EN->TR search.
+ */
+export function hasStrictTurkishChar(text: string): boolean {
+  if (!text) return false;
+  return STRICT_TURKISH_CHAR_REGEX.test(text);
 }
 
 /**
@@ -118,11 +141,11 @@ const wordIndexCache = new WeakMap<WordEntry, WordSearchIndex>();
 export function getWordSearchIndex(word: WordEntry): WordSearchIndex {
   let index = wordIndexCache.get(word);
   if (!index) {
-    const wordLower = toTurkishLower((word.word || '').trim());
+    const wordLower = toEnglishLower((word.word || '').trim());
     const wordNorm = normalizeForSearch(word.word || '');
     const wordTokens = wordNorm ? wordNorm.split(' ').filter(Boolean) : [];
     const variantLowers = Array.isArray(word.variants)
-      ? word.variants.map((v) => v.trim().toLocaleLowerCase('en-US')).filter(Boolean)
+      ? word.variants.map((v) => toEnglishLower(v.trim())).filter(Boolean)
       : [];
     const variantNorms = Array.isArray(word.variants)
       ? word.variants
@@ -179,19 +202,21 @@ export function fastMatchWord(word: WordEntry, rawQuery: string): boolean {
   if (!trimmed) return true;
 
   const index = getWordSearchIndex(word);
+  const queryEnLower = toEnglishLower(trimmed);
   const queryTrLower = toTurkishLower(trimmed);
   const normQuery = normalizeForSearch(trimmed);
   const queryHasTurkish = hasTurkishSpecificChars(trimmed);
+  const queryHasStrictTurkish = hasStrictTurkishChar(trimmed);
 
   if (!queryTrLower && !normQuery) return true;
 
   // Single-word query: must match the START of the English word or the START of a word in Turkish meaning
   if (!normQuery.includes(' ')) {
     if (
-      !queryHasTurkish &&
-      (index.wordLower.startsWith(queryTrLower) ||
+      !queryHasStrictTurkish &&
+      (index.wordLower.startsWith(queryEnLower) ||
         index.wordNorm.startsWith(normQuery) ||
-        index.variantLowers.some((vl) => vl.startsWith(queryTrLower)) ||
+        index.variantLowers.some((vl) => vl.startsWith(queryEnLower)) ||
         index.variantNorms.some((vn) => vn.startsWith(normQuery)))
     ) {
       return true;
@@ -210,10 +235,10 @@ export function fastMatchWord(word: WordEntry, rawQuery: string): boolean {
 
   // Multi-word query (e.g. phrasal verb "carry out" or Turkish phrase "çeki düzen vermek")
   if (
-    (!queryHasTurkish &&
-      (index.wordLower.startsWith(queryTrLower) ||
+    (!queryHasStrictTurkish &&
+      (index.wordLower.startsWith(queryEnLower) ||
         index.wordNorm.startsWith(normQuery) ||
-        index.variantLowers.some((vl) => vl.startsWith(queryTrLower)) ||
+        index.variantLowers.some((vl) => vl.startsWith(queryEnLower)) ||
         index.variantNorms.some((vn) => vn.startsWith(normQuery)))) ||
     index.meaningSensesLower.some((s) => s.startsWith(queryTrLower)) ||
     (!queryHasTurkish && index.meaningSensesNorm.some((s) => s.startsWith(normQuery)))
@@ -226,10 +251,11 @@ export function fastMatchWord(word: WordEntry, rawQuery: string): boolean {
     : normQuery.split(' ').filter(Boolean);
   if (queryTokens.length === 0) return true;
 
-  if (!queryHasTurkish) {
-    const matchesAllEnglish = queryTokens.every((qt) =>
-      index.wordTokens.some((wt) => wt.startsWith(qt))
-    );
+  if (!queryHasStrictTurkish) {
+    const enQueryTokens = normQuery.split(' ').filter(Boolean);
+    const matchesAllEnglish =
+      enQueryTokens.length > 0 &&
+      enQueryTokens.every((qt) => index.wordTokens.some((wt) => wt.startsWith(qt)));
     if (matchesAllEnglish) return true;
   }
 

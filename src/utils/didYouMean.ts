@@ -1,4 +1,5 @@
 import { WordEntry } from '../types';
+import { toEnglishLower } from './turkishSearch';
 
 export interface OfflineSuggestionSource {
   w: string;
@@ -113,7 +114,7 @@ export function findDidYouMeanSuggestions(
   const trimmed = (query || '').trim();
   if (trimmed.length < 3) return [];
 
-  const queryLower = trimmed.toLowerCase();
+  const queryLower = toEnglishLower(trimmed);
   const queryLen = queryLower.length;
   const maxDist = queryLen >= 7 ? 3 : 2;
   const firstChar = queryLower.charCodeAt(0);
@@ -165,7 +166,7 @@ export function findDidYouMeanSuggestions(
     const item = prepWords[i];
     const w = item.word.trim();
     if (!w) continue;
-    considerCandidate(w, w.toLowerCase(), item.trMeaning || item.meaning, 'prep');
+    considerCandidate(w, toEnglishLower(w), item.trMeaning || item.meaning, 'prep');
   }
 
   // 2. Scan external offline dictionary (public/sozluk.json)

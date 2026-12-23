@@ -1,5 +1,5 @@
 import { WordEntry, CefrLevel } from '../types';
-import { normalizeForSearch } from '../utils/turkishSearch';
+import { normalizeForSearch, toEnglishLower, toTurkishLower } from '../utils/turkishSearch';
 
 /**
  * Creates an application WordEntry from a general dictionary word and translation.
@@ -8,7 +8,7 @@ export function createGeneralWordEntry(word: string, meaning: string): WordEntry
   const wordClean = (word || '').trim();
 
   return {
-    id: `gen_${wordClean.toLowerCase().replace(/[^a-z0-9]/g, '_')}`,
+    id: `gen_${toEnglishLower(wordClean).replace(/[^a-z0-9]/g, '_')}`,
     word: wordClean,
     phonetic: `/${wordClean}/`,
     partOfSpeech: 'noun',
@@ -73,7 +73,7 @@ class LazyGeneralDictionary {
 
         for (let i = 0; i < newKeys.length; i++) {
           const k = newKeys[i];
-          newMap.set(k.toLowerCase(), rawObj[k]);
+          newMap.set(toEnglishLower(k), rawObj[k]);
         }
 
         this.map = newMap;
@@ -121,7 +121,7 @@ class LazyGeneralDictionary {
    */
   public findExact(word: string): WordEntry | null {
     if (!word) return null;
-    const lower = word.trim().toLowerCase();
+    const lower = toEnglishLower(word.trim());
 
     // Trigger load if not loaded yet
     if (!this.map) {
@@ -140,7 +140,7 @@ class LazyGeneralDictionary {
    * Priority: (1) Exact English match, (2) English prefix match, (3) Turkish meaning word-start match.
    */
   public search(query: string, maxResults = 25): WordEntry[] {
-    const trimmed = (query || '').trim().toLowerCase();
+    const trimmed = toEnglishLower((query || '').trim());
     if (!trimmed) return [];
 
     // Trigger load if not loaded yet
@@ -149,7 +149,7 @@ class LazyGeneralDictionary {
       return [];
     }
 
-    const trimmedTr = (query || '').trim().toLocaleLowerCase('tr-TR');
+    const trimmedTr = toTurkishLower((query || '').trim());
     const normQuery = normalizeForSearch(trimmed);
     const exactMatches: WordEntry[] = [];
     const prefixMatches: WordEntry[] = [];
