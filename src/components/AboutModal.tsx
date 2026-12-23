@@ -287,7 +287,7 @@ export const AboutModal: React.FC<AboutModalProps> = ({
               </button>
 
               <a
-                href="https://preplingo-privacy.netlify.app"
+                href="/privacy.html"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="px-3.5 py-2 rounded-xl bg-[#ffffff] dark:bg-[#1e293b] border border-[#a7f3d0] dark:border-[#334155] text-[#047857] dark:text-[#6ee7b7] hover:bg-[#d1fae5] dark:hover:bg-[#334155] font-semibold text-xs transition-all inline-flex items-center justify-center gap-2"

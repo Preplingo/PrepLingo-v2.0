@@ -110,11 +110,23 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+function isExcludedFromSw(url) {
+  if (url.origin !== self.location.origin) return false;
+  return (
+    url.pathname.startsWith('/.well-known/') ||
+    url.pathname === '/privacy.html' ||
+    url.pathname === '/privacy'
+  );
+}
+
 function isCacheableRequest(request, url) {
   if (request.method !== 'GET') return false;
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return false;
 
-  // Never cache external online dictionary APIs; fail gracefully when offline
+  // Never intercept or cache Digital Asset Links or the standalone Privacy Policy page
+  if (isExcludedFromSw(url)) return false;
+
+  // Never cache external online dictionary APIs or live word-patch endpoints; fail gracefully when offline
   if (BYPASS_HOSTS.has(url.hostname)) return false;
 
   // Never cache Vite dev server modules or HMR endpoints (prevents stale UI/logic in preview)
@@ -136,6 +148,7 @@ function isCacheableRequest(request, url) {
 }
 
 function isNavigationOrShellRequest(request, url) {
+  if (isExcludedFromSw(url)) return false;
   if (request.mode === 'navigate') return true;
   if (url.origin === self.location.origin) {
     return url.pathname === '/' || url.pathname === '/index.html';
@@ -153,7 +166,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Bypass external online dictionary API calls and non-cacheable requests
+  // Bypass Digital Asset Links, privacy policy, external APIs, and non-cacheable requests
   if (!isCacheableRequest(request, url)) {
     return;
   }
@@ -170,8 +183,10 @@ self.addEventListener('fetch', (event) => {
           );
           if (networkResponse && networkResponse.ok) {
             await cache.put(request, networkResponse.clone());
-            await cache.put(new URL('/', self.location.origin).href, networkResponse.clone());
-            await cache.put(new URL('/index.html', self.location.origin).href, networkResponse.clone());
+            if (!isExcludedFromSw(url)) {
+              await cache.put(new URL('/', self.location.origin).href, networkResponse.clone());
+              await cache.put(new URL('/index.html', self.location.origin).href, networkResponse.clone());
+            }
             return networkResponse;
           }
         } catch {

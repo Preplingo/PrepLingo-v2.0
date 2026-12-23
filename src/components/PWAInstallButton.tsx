@@ -52,7 +52,11 @@ const isStandaloneMode = (): boolean => {
     typeof window.matchMedia === 'function' &&
     window.matchMedia('(display-mode: standalone)').matches;
   const iosStandalone = (window.navigator as NavigatorWithExtras).standalone === true;
-  return standaloneMedia || iosStandalone;
+  const isTwa =
+    typeof document !== 'undefined' &&
+    typeof document.referrer === 'string' &&
+    document.referrer.startsWith('android-app://');
+  return standaloneMedia || iosStandalone || isTwa;
 };
 
 const isNativeCapacitorApp = (): boolean => {

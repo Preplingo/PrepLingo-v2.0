@@ -147,40 +147,56 @@
     <section id="turkce" class="policy-card">
       <span class="section-badge">TÜRKÇE</span>
       <h2>Gizlilik Politikası</h2>
-      <p class="updated">Son Güncelleme: Aralık 2026</p>
+      <p class="updated">Son Güncelleme: 23 Aralık 2026</p>
 
       <p>
-        <strong>PrepLingo Studio</strong> ("biz", "geliştirici") tarafından geliştirilen <strong>PrepLingo</strong> mobil uygulaması, kullanıcı gizliliğini temel ilke olarak benimser. Bu Gizlilik Politikası, uygulamayı kullandığınızda verilerinizin nasıl işlendiğini açıklar.
+        <strong>PrepLingo Studio</strong> ("biz", "geliştirici") tarafından geliştirilen <strong>PrepLingo</strong> (v2.0) uygulaması, kullanıcı gizliliğini temel ilke olarak benimser. Bu Gizlilik Politikası, uygulamayı kullandığınızda verilerinizin nasıl işlendiğini şeffaf biçimde açıklar.
       </p>
 
-      <h3>1. Kişisel Veri Toplama ve Sunucu Aktarımı</h3>
+      <h3>1. Hesap ve Kişisel Veri Politikası</h3>
       <p>
-        PrepLingo <strong>%100 çevrimdışı (offline-first)</strong> mimari ile çalışır. Uygulamayı kullanmak için hesap oluşturmanız, adınızı, e-posta adresinizi, telefon numaranızı veya konum bilginizi paylaşmanız gerekmez. Geliştirici tarafından hiçbir kişisel veri toplanmaz, harici bir sunucuya gönderilmez veya üçüncü taraflarla paylaşılmaz.
+        PrepLingo'yu kullanmak için hesap oluşturmanız, adınızı, e-posta adresinizi, telefon numaranızı veya konum bilginizi paylaşmanız gerekmez. Uygulama kullanıcı profilleme yapmaz, reklam ağı (AdMob vb.) veya üçüncü taraf davranışsal analitik yazılımı içermez ve kişisel kimlik verisi toplamaz.
       </p>
 
       <h3>2. Cihaz İçi Yerel Depolama (Local Storage)</h3>
       <p>
-        Uygulama içerisindeki kullanım deneyiminizi sürdürebilmek için yalnızca aşağıdaki çalışma verileri <strong>kendi cihazınızın yerel hafızasında</strong> saklanır:
+        Kişisel çalışma deneyiminizi sürdürebilmek için aşağıdaki veriler yalnızca <strong>kendi cihazınızın yerel hafızasında</strong> (<code>localStorage</code> ve tarayıcı önbelleği) saklanır:
       </p>
       <ul>
-        <li>"Defterim" bölümüne kaydettiğiniz kelimeler,</li>
-        <li>Mini Test ilerleme durumunuz ve günlük kelime gösterim tercihiniz.</li>
+        <li>"Defterim" bölümüne kaydettiğiniz favori kelimeler ve kendinizin eklediği özel kelimeler,</li>
+        <li>Kelimelerin "Öğrenildi" / "Çalışılıyor" ilerleme durumları ve Gelişimim özet verileri,</li>
+        <li>Eşleştirme oyunu en yüksek skor / en iyi süre rekorları ve günlük keşif durumu,</li>
+        <li>Gündüz/gece tema tercihi ile çevrimdışı sözlük ve sözlük düzeltme yaması önbelleği.</li>
       </ul>
       <p>
-        Bu verilere geliştirici dahil hiç kimse uzaktan erişemez. Uygulama verilerini temizlediğinizde veya uygulamayı cihazınızdan kaldırdığınızda bu yerel kayıtlar kalıcı olarak silinir.
+        Bu yerel verilere geliştirici dahil hiç kimse uzaktan erişemez. Uygulama verilerini temizlediğinizde veya uygulamayı cihazınızdan kaldırdığınızda bu kayıtlar kalıcı olarak silinir.
       </p>
 
-      <h3>3. Üçüncü Taraf Hizmetler ve Uygulama İçi Destek</h3>
+      <h3>3. İnternet Bağlantısı ve Harici Hizmet İstekleri</h3>
       <p>
-        PrepLingo içerisinde üçüncü taraf reklam ağları (AdMob vb.) veya kullanıcı davranışını izleyen analitik/takip yazılımları bulunmaz. Uygulama içinde gönüllü geliştirici desteği (uygulama içi satın alma) sunulması halinde ödeme işlemleri tamamen <strong>Google Play Faturalandırma (Google Play Billing)</strong> altyapısı üzerinden güvenli şekilde gerçekleştirilir; kredi kartı veya ödeme bilgileriniz tarafımızca görülmez ve saklanmaz.
+        PrepLingo çevrimdışı öncelikli (<em>offline-first</em>) çalışmakla birlikte, internet bağlantınız açıkken yalnızca aşağıdaki sınırlı teknik amaçlarla harici hizmetlere istek gönderebilir:
       </p>
+      <ul>
+        <li><strong>Sözlük Düzeltme Yamaları ve İsteğe Bağlı Hata Bildirimi (Google Apps Script):</strong> Güncel sözlük düzeltme yamalarını almak (<code>GET</code>) ve kullanıcının kendi isteğiyle "Hata Bildir" penceresinden gönderdiği bildirimleri (bildirilen kelime, hata kategorisi ve varsa isteğe bağlı not) iletmek için <code>script.google.com</code> uç noktasına istek yapılır. Bu isteklere hesap bilgisi veya kişisel kimlik verisi eklenmez.</li>
+        <li><strong>Çevrimiçi Sözlük Sorguları:</strong> Yerel sözlük arşivinde bulunmayan bir kelime arandığında, yalnızca aranan kelime metni <code>api.dictionaryapi.dev</code> ve <code>api.mymemory.translated.net</code> sözlük/çeviri servislerine sorgu olarak iletilebilir.</li>
+      </ul>
 
-      <h3>4. Çocukların Gizliliği</h3>
+      <h3>4. Mikrofon, Konuşma Tanıma ve Sesli Okuma (TTS)</h3>
       <p>
-        PrepLingo tüm yaş gruplarındaki dil öğrenenler için uygundur. Uygulama 13 yaşın altındaki çocuklar dahil hiçbir kullanıcıdan kişisel bilgi toplamaz.
+        Sesli arama ve Telaffuz Alıştırması özellikleri, yalnızca sizin açık mikrofon izninizle cihazınızın/tarayıcınızın yerleşik konuşma tanıma (<code>SpeechRecognition</code>) özelliğini kullanır. Kelime ve örnek cümle telaffuzları ise cihazın yerleşik metinden sese (<code>speechSynthesis</code> / TTS) motoruyla üretilir. PrepLingo ses kaydı tutmaz ve kendi sunucularına ses verisi göndermez; konuşma tanıma işleme koşulları ilgili tarayıcı veya işletim sistemi sağlayıcısının (ör. Android/Google Chrome veya Safari) gizlilik politikalarına tabidir.
       </p>
 
-      <h3>5. Değişiklikler ve İletişim</h3>
+      <h3>5. Reklam, Ödeme ve Üçüncü Taraf Politikası</h3>
+      <p>
+        PrepLingo içinde üçüncü taraf reklam ağları veya harici bağış/ödeme yönlendirmeleri bulunmaz. Gelecekte uygulama içi satın alma veya abonelik sunulması halinde tüm ödeme işlemleri yalnızca <strong>Google Play Faturalandırma (Google Play Billing)</strong> üzerinden güvenli şekilde yürütülür; ödeme bilgileriniz tarafımızca görülmez ve saklanmaz.
+      </p>
+
+      <h3>6. Çocukların Gizliliği</h3>
+      <p>
+        PrepLingo tüm yaş gruplarındaki dil öğrenenler için uygundur. Uygulama 13 yaşın altındaki çocuklar dahil hiçbir kullanıcıdan kişisel kimlik bilgisi toplamaz.
+      </p>
+
+      <h3>7. Değişiklikler ve İletişim</h3>
       <p>
         Bu Gizlilik Politikası gerektiğinde güncellenebilir ve güncel sürüm bu sayfada yayımlanır. Gizlilik politikamız veya uygulama hakkında sorularınız için bizimle iletişime geçebilirsiniz:
       </p>
@@ -194,40 +210,56 @@
     <section id="english" class="policy-card">
       <span class="section-badge">ENGLISH</span>
       <h2>Privacy Policy</h2>
-      <p class="updated">Last Updated: December 2026</p>
+      <p class="updated">Last Updated: December 23, 2026</p>
 
       <p>
-        <strong>PrepLingo</strong>, developed by <strong>PrepLingo Studio</strong> ("we", "our", or "developer"), is designed with user privacy as a core principle. This Privacy Policy explains how information is handled when you use our mobile application.
+        <strong>PrepLingo</strong> (v2.0), developed by <strong>PrepLingo Studio</strong> ("we", "our", or "developer"), is built with user privacy as a core principle. This Privacy Policy transparently explains how data is handled when you use our application.
       </p>
 
-      <h3>1. Personal Data Collection &amp; Server Transmission</h3>
+      <h3>1. Account &amp; Personal Data Policy</h3>
       <p>
-        PrepLingo operates with a <strong>100% offline-first</strong> architecture. You do not need to create an account or provide your name, email address, phone number, or location to use the app. We do not collect, transmit, store, or share any personal data on external servers.
+        You do not need to create an account or provide your name, email address, phone number, or location to use PrepLingo. We do not profile users, do not integrate third-party advertising networks (such as AdMob) or behavioral tracking analytics, and do not collect personally identifiable information.
       </p>
 
       <h3>2. On-Device Local Storage</h3>
       <p>
-        To preserve your personal study progress, the following non-personal preferences are stored <strong>exclusively in your device's local memory</strong>:
+        To preserve your personal study experience, the following non-personal records are stored <strong>exclusively in your device's local memory</strong> (<code>localStorage</code> and browser cache):
       </p>
       <ul>
-        <li>Vocabulary items saved to your personal "My Words" (Defterim) list,</li>
-        <li>Your Mini Test session state and daily word display status.</li>
+        <li>Favorite words saved to "My Words" (Defterim) and custom words you add yourself,</li>
+        <li>Word learning statuses ("Mastered" / "Learning") and Progress summary metrics,</li>
+        <li>Matching game high scores / best completion times and daily discovery state,</li>
+        <li>Theme preference (light/dark) and offline dictionary / dictionary patch caches.</li>
       </ul>
       <p>
-        Neither the developer nor any third party has access to this locally stored data. Clearing the app's data or uninstalling the application permanently removes these records from your device.
+        Neither the developer nor any third party has remote access to this locally stored data. Clearing the app's data or uninstalling the application permanently removes these records from your device.
       </p>
 
-      <h3>3. Third-Party Services &amp; In-App Support</h3>
+      <h3>3. Internet Connectivity &amp; External Service Requests</h3>
       <p>
-        PrepLingo does not integrate third-party advertising networks or behavioral tracking analytics. If voluntary developer support is offered via in-app purchases, all transactions are processed securely through <strong>Google Play Billing</strong>. We never access or store your financial or payment credentials.
+        While PrepLingo is designed as an <em>offline-first</em> application, when your device is online it may perform the following limited technical requests:
+      </p>
+      <ul>
+        <li><strong>Dictionary Patches &amp; Optional Error Reports (Google Apps Script):</strong> Requests to <code>script.google.com</code> are used to fetch updated dictionary correction patches (<code>GET</code>) and, only when voluntarily submitted by you via "Report Word", to send the reported word, issue category, and optional note. No account or personal identity information is included.</li>
+        <li><strong>Online Dictionary Lookups:</strong> If a searched term is not found in the local dictionary archive, only the searched word text may be sent to <code>api.dictionaryapi.dev</code> and <code>api.mymemory.translated.net</code> to retrieve a definition or translation.</li>
+      </ul>
+
+      <h3>4. Microphone, Speech Recognition &amp; Text-to-Speech (TTS)</h3>
+      <p>
+        Voice Search and Pronunciation Practice use your device/browser's built-in speech recognition API (<code>SpeechRecognition</code>) only with your explicit microphone permission. Word and sentence pronunciations are generated via the built-in Text-to-Speech engine (<code>speechSynthesis</code>). PrepLingo never records, stores, or transmits your audio to developer servers; speech recognition processing is governed by the privacy terms of your browser or operating system provider (e.g., Android/Google Chrome or Safari).
       </p>
 
-      <h3>4. Children's Privacy</h3>
+      <h3>5. Advertising, Payments &amp; Third-Party Services</h3>
+      <p>
+        PrepLingo contains no third-party ad networks and no external donation or payment links. If in-app purchases or subscriptions are offered in the future, all transactions will be processed exclusively through <strong>Google Play Billing</strong>. We never access or store your financial or payment credentials.
+      </p>
+
+      <h3>6. Children's Privacy</h3>
       <p>
         PrepLingo is safe for learners of all ages. The application does not collect personally identifiable information from anyone, including children under the age of 13.
       </p>
 
-      <h3>5. Changes &amp; Contact Information</h3>
+      <h3>7. Changes &amp; Contact Information</h3>
       <p>
         We may update this Privacy Policy from time to time, and any revisions will be posted on this page. If you have any questions regarding this Privacy Policy or the application, please contact us:
       </p>

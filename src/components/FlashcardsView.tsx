@@ -1,9 +1,10 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Volume2,
   ChevronLeft,
   ChevronRight,
   Shuffle,
+  RotateCcw,
   Check,
   Bookmark,
   Heart,
@@ -45,11 +46,17 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
   onNavigateToDictionary,
 }) => {
   const [cefrFilter, setCefrFilter] = useState<CefrFilter | 'Defterim'>('Tümü');
-  const [deck, setDeck] = useState<WordEntry[]>([]);
+  const [deckIds, setDeckIds] = useState<string[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isFlipped, setIsFlipped] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [isDeckCompleted, setIsDeckCompleted] = useState(false);
+
+  const prevFilterRef = useRef<CefrFilter | 'Defterim' | null>(null);
+  const deckIdsRef = useRef<string[]>([]);
+  const currentIndexRef = useRef(0);
+  deckIdsRef.current = deckIds;
+  currentIndexRef.current = currentIndex;
 
   // Filter words according to chosen tab
   const eligibleWords = useMemo(() => {
@@ -67,38 +74,121 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
     });
   }, [words, cefrFilter]);
 
-  // Reset deck on filter change and automatically randomize with Fisher-Yates shuffle
-  useEffect(() => {
-    setDeck(fisherYatesShuffle(eligibleWords));
-    setCurrentIndex(0);
-    setIsFlipped(false);
-    setIsDeckCompleted(false);
+  const eligibleById = useMemo(() => {
+    const map = new Map<string, WordEntry>();
+    for (let i = 0; i < eligibleWords.length; i++) {
+      map.set(eligibleWords[i].id, eligibleWords[i]);
+    }
+    return map;
   }, [eligibleWords]);
 
-  const currentWord = deck[currentIndex];
+  // Shuffle & reset ONLY when the active filter tab changes;
+  // when words update in-place (e.g. Öğrenildi/Çalışılıyor), keep exact deck order and index!
+  useEffect(() => {
+    const filterChanged = prevFilterRef.current !== cefrFilter;
+    prevFilterRef.current = cefrFilter;
+
+    if (filterChanged) {
+      const shuffled = fisherYatesShuffle(eligibleWords);
+      setDeckIds(shuffled.map((w) => w.id));
+      setCurrentIndex(0);
+      setIsFlipped(false);
+      setIsDeckCompleted(
+        shuffled.length > 0 && shuffled.every((w) => w.status === 'ogrenildi')
+      );
+      return;
+    }
+
+    const prevIds = deckIdsRef.current;
+
+    if (prevIds.length === 0 && eligibleWords.length > 0) {
+      const shuffled = fisherYatesShuffle(eligibleWords);
+      setDeckIds(shuffled.map((w) => w.id));
+      setCurrentIndex(0);
+      setIsFlipped(false);
+      setIsDeckCompleted(shuffled.every((w) => w.status === 'ogrenildi'));
+      return;
+    }
+
+    const prevSet = new Set(prevIds);
+    const keptIds = prevIds.filter((id) => eligibleById.has(id));
+    const addedIds: string[] = [];
+    for (let i = 0; i < eligibleWords.length; i++) {
+      const id = eligibleWords[i].id;
+      if (!prevSet.has(id)) {
+        addedIds.push(id);
+      }
+    }
+
+    // Exact same set of card IDs (e.g. status toggled) -> keep deck order & currentIndex untouched
+    if (keptIds.length === prevIds.length && addedIds.length === 0) {
+      return;
+    }
+
+    const nextIds = [...keptIds, ...addedIds];
+    const activeIdx = currentIndexRef.current;
+    const activeId = prevIds[activeIdx];
+
+    setDeckIds(nextIds);
+
+    if (nextIds.length === 0) {
+      setCurrentIndex(0);
+      setIsFlipped(false);
+      setIsDeckCompleted(false);
+    } else if (activeId !== undefined) {
+      const preservedIdx = nextIds.indexOf(activeId);
+      if (preservedIdx !== -1) {
+        setCurrentIndex(preservedIdx);
+      } else {
+        setCurrentIndex(Math.min(activeIdx, Math.max(0, nextIds.length - 1)));
+        setIsFlipped(false);
+      }
+    } else {
+      setCurrentIndex(Math.min(activeIdx, Math.max(0, nextIds.length - 1)));
+    }
+  }, [eligibleWords, eligibleById, cefrFilter]);
+
+  const deck = useMemo(() => {
+    const out: WordEntry[] = [];
+    for (let i = 0; i < deckIds.length; i++) {
+      const entry = eligibleById.get(deckIds[i]);
+      if (entry) out.push(entry);
+    }
+    return out;
+  }, [deckIds, eligibleById]);
+
+  const safeIndex = deck.length > 0 ? Math.min(currentIndex, deck.length - 1) : 0;
+  const currentWord = deck[safeIndex];
 
   const handleFlip = () => {
     setIsFlipped((prev) => !prev);
   };
 
   const handleNext = () => {
-    if (currentIndex < deck.length - 1) {
-      setCurrentIndex((prev) => prev + 1);
+    if (safeIndex < deck.length - 1) {
+      setCurrentIndex(safeIndex + 1);
       setIsFlipped(false);
     }
   };
 
   const handlePrev = () => {
-    if (currentIndex > 0) {
-      setCurrentIndex((prev) => prev - 1);
+    if (safeIndex > 0) {
+      setCurrentIndex(safeIndex - 1);
       setIsFlipped(false);
     }
+  };
+
+  const handleRestartDeck = () => {
+    if (deck.length === 0) return;
+    setCurrentIndex(0);
+    setIsFlipped(false);
+    setIsDeckCompleted(false);
   };
 
   const handleShuffle = () => {
     if (deck.length === 0) return;
     const shuffled = deck.length > 1 ? fisherYatesShuffle(deck) : [...deck];
-    setDeck(shuffled);
+    setDeckIds(shuffled.map((w) => w.id));
     setCurrentIndex(0);
     setIsFlipped(false);
     setIsDeckCompleted(false);
@@ -115,16 +205,21 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
 
   const handleMarkMastered = () => {
     if (!currentWord) return;
+    const willAllBeMastered = deck.every(
+      (w) => w.id === currentWord.id || w.status === 'ogrenildi'
+    );
+
     if (onUpdateStatus) {
       onUpdateStatus(currentWord.id, 'ogrenildi');
     }
 
-    if (currentIndex === deck.length - 1) {
+    if (safeIndex >= deck.length - 1 || willAllBeMastered) {
       confetti({
         particleCount: 60,
         spread: 60,
         origin: { y: 0.7 },
       });
+      setIsFlipped(false);
       setIsDeckCompleted(true);
     } else {
       handleNext();
@@ -137,7 +232,8 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
       onUpdateStatus(currentWord.id, 'calisiliyor');
     }
 
-    if (currentIndex === deck.length - 1) {
+    if (safeIndex >= deck.length - 1) {
+      setIsFlipped(false);
       setIsDeckCompleted(true);
     } else {
       handleNext();
@@ -157,6 +253,7 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (isDeckCompleted || deck.length === 0) return;
 
       if (e.code === 'Space') {
         e.preventDefault();
@@ -180,7 +277,9 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
 
   const masteredCount = deck.filter((w) => w.status === 'ogrenildi').length;
   const learningCount = deck.filter((w) => w.status === 'calisiliyor').length;
-  const progressPercentage = deck.length > 0 ? Math.round(((currentIndex + 1) / deck.length) * 100) : 0;
+  const allMastered = deck.length > 0 && masteredCount === deck.length;
+  const progressPercentage =
+    deck.length > 0 ? Math.round(((safeIndex + 1) / deck.length) * 100) : 0;
 
   return (
     <div className="space-y-6 pb-24 max-w-2xl mx-auto">
@@ -235,7 +334,7 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
         <div className="space-y-1.5">
           <div className="flex items-center justify-between text-xs text-[#475569] dark:text-[#94a3b8]">
             <span>
-              Kart <strong className="text-[#0f172a] dark:text-[#f8fafc] font-mono">{deck.length > 0 ? currentIndex + 1 : 0}</strong> /{' '}
+              Kart <strong className="text-[#0f172a] dark:text-[#f8fafc] font-mono">{deck.length > 0 ? safeIndex + 1 : 0}</strong> /{' '}
               <span className="font-mono">{deck.length}</span>
             </span>
             <div className="flex items-center gap-3">
@@ -299,10 +398,18 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
 
           <div className="space-y-1.5">
             <h3 className="text-xl sm:text-2xl font-extrabold font-['Outfit'] text-[#0f172a] dark:text-[#f8fafc]">
-              Tekrar Tamamlandı!
+              {allMastered ? 'Tüm Kartlar Öğrenildi!' : 'Tekrar Tamamlandı!'}
             </h3>
             <p className="text-xs sm:text-sm text-[#475569] dark:text-[#94a3b8] leading-relaxed max-w-md mx-auto">
-              Seçili destedeki <strong className="text-[#0f172a] dark:text-[#f8fafc]">{deck.length}</strong> kartın tamamını gözden geçirdiniz.
+              {allMastered ? (
+                <>
+                  Seçili destedeki <strong className="text-[#0f172a] dark:text-[#f8fafc]">{deck.length}</strong> kartın tamamını öğrendiniz.
+                </>
+              ) : (
+                <>
+                  Seçili destedeki <strong className="text-[#0f172a] dark:text-[#f8fafc]">{deck.length}</strong> kartın tamamını gözden geçirdiniz.
+                </>
+              )}
             </p>
           </div>
 
@@ -320,11 +427,20 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
           <div className="flex flex-col gap-2.5 max-w-sm mx-auto pt-2">
             <button
               type="button"
-              onClick={handleShuffle}
+              onClick={handleRestartDeck}
               style={{ backgroundColor: '#16a34a', color: '#ffffff' }}
               className="legacy-btn-green w-full min-h-[44px] py-3 px-4 rounded-2xl bg-[#16a34a] hover:bg-[#15803d] active:scale-[0.98] text-[#ffffff] font-bold text-xs sm:text-sm shadow-sm transition-all flex items-center justify-center gap-2 cursor-pointer"
             >
-              <Shuffle width={16} height={16} fill="none" stroke="#ffffff" className="w-4 h-4 shrink-0" />
+              <RotateCcw width={16} height={16} fill="none" stroke="#ffffff" className="w-4 h-4 shrink-0" />
+              <span>Baştan Tekrarla</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleShuffle}
+              className="w-full min-h-[44px] py-2.5 px-4 rounded-2xl bg-[#ecfdf5] hover:bg-[#d1fae5] dark:bg-[#064e3b] dark:hover:bg-[#065f46] text-[#047857] dark:text-[#6ee7b7] border border-[#a7f3d0] dark:border-[#059669] font-semibold text-xs sm:text-sm transition-colors cursor-pointer flex items-center justify-center gap-2 active:scale-[0.98]"
+            >
+              <Shuffle width={16} height={16} fill="none" stroke="currentColor" className="w-4 h-4 shrink-0" />
               <span>Desteyi Karıştır ve Tekrar Başla</span>
             </button>
 
@@ -340,7 +456,7 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
             )}
           </div>
         </div>
-      ) : (
+      ) : !currentWord ? null : (
         <div className="space-y-5">
           {/* Card Container with edge navigation arrows OUTSIDE the flip-card clickable area */}
           <div className="relative w-full flex items-center justify-center">
@@ -352,11 +468,11 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
                 e.stopPropagation();
                 handlePrev();
               }}
-              disabled={currentIndex === 0}
+              disabled={safeIndex === 0}
               aria-label="Önceki Kelime"
               title="Önceki Kelime"
               className={`absolute left-1 top-1/2 -translate-y-1/2 z-30 w-12 h-12 rounded-full bg-[#ffffff] dark:bg-[#1e293b] border-2 border-[#c7d2fe] dark:border-[#475569] shadow-lg flex items-center justify-center text-2xl font-bold leading-none text-[#334155] dark:text-[#e2e8f0] transition ${
-                currentIndex === 0
+                safeIndex === 0
                   ? 'opacity-30 cursor-not-allowed'
                   : 'hover:bg-[#eef2ff] dark:hover:bg-[#1e1b4b] active:scale-95 cursor-pointer'
               }`}
@@ -509,11 +625,11 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
                 e.stopPropagation();
                 handleNext();
               }}
-              disabled={currentIndex === deck.length - 1}
+              disabled={safeIndex === deck.length - 1}
               aria-label="Sonraki Kelime"
               title="Sonraki Kelime"
               className={`absolute right-1 top-1/2 -translate-y-1/2 z-30 w-12 h-12 rounded-full bg-[#ffffff] dark:bg-[#1e293b] border-2 border-[#c7d2fe] dark:border-[#475569] shadow-lg flex items-center justify-center text-2xl font-bold leading-none text-[#334155] dark:text-[#e2e8f0] transition ${
-                currentIndex === deck.length - 1
+                safeIndex === deck.length - 1
                   ? 'opacity-30 cursor-not-allowed'
                   : 'hover:bg-[#eef2ff] dark:hover:bg-[#1e1b4b] active:scale-95 cursor-pointer'
               }`}
@@ -551,33 +667,33 @@ export const FlashcardsView: React.FC<FlashcardsViewProps> = ({
             <button
               type="button"
               onClick={handlePrev}
-              disabled={currentIndex === 0}
+              disabled={safeIndex === 0}
               className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors ${
-                currentIndex === 0
+                safeIndex === 0
                   ? 'opacity-40 cursor-not-allowed text-[#94a3b8]'
                   : 'text-[#334155] dark:text-[#cbd5e1] hover:bg-[#f1f5f9] dark:hover:bg-[#1e293b] cursor-pointer'
               }`}
             >
-              <ChevronLeft width={16} height={16} fill="none" stroke={currentIndex === 0 ? '#94a3b8' : '#475569'} className="w-4 h-4" />
+              <ChevronLeft width={16} height={16} fill="none" stroke={safeIndex === 0 ? '#94a3b8' : '#475569'} className="w-4 h-4" />
               <span>Önceki</span>
             </button>
 
             <span className="text-xs font-mono text-[#64748b] dark:text-[#94a3b8]">
-              {currentIndex + 1} / {deck.length}
+              {safeIndex + 1} / {deck.length}
             </span>
 
             <button
               type="button"
               onClick={handleNext}
-              disabled={currentIndex === deck.length - 1}
+              disabled={safeIndex === deck.length - 1}
               className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors ${
-                currentIndex === deck.length - 1
+                safeIndex === deck.length - 1
                   ? 'opacity-40 cursor-not-allowed text-[#94a3b8]'
                   : 'text-[#334155] dark:text-[#cbd5e1] hover:bg-[#f1f5f9] dark:hover:bg-[#1e293b] cursor-pointer'
               }`}
             >
               <span>Sonraki</span>
-              <ChevronRight width={16} height={16} fill="none" stroke={currentIndex === deck.length - 1 ? '#94a3b8' : '#475569'} className="w-4 h-4" />
+              <ChevronRight width={16} height={16} fill="none" stroke={safeIndex === deck.length - 1 ? '#94a3b8' : '#475569'} className="w-4 h-4" />
             </button>
           </div>
         </div>

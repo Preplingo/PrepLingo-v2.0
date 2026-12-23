@@ -301,6 +301,8 @@ export const FavoritesView: React.FC<FavoritesViewProps> = ({
           newRecordFlags={newRecordFlags}
           onClearNewRecordFlags={onClearNewRecordFlags}
           onUpdateStatus={onUpdateStatus}
+          onToggleFavorite={onToggleFavorite}
+          onPracticeWord={onPracticeWord}
           onNavigateToTab={onNavigateToTab}
         />
       ) : (
