@@ -1947,25 +1947,12 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
                             className="flex items-center justify-between gap-2.5 px-3 py-2.5"
                           >
                             <div className="min-w-0 flex-1">
-                              <div className="flex items-center flex-wrap gap-1.5">
-                                <span
-                                  className={`text-xs sm:text-sm font-bold font-['Outfit'] leading-snug break-words ${
-                                    isDarkMode ? 'text-[#fecaca]' : 'text-[#991b1b]'
-                                  }`}
-                                >
-                                  {word.word}
-                                </span>
-                                {(isAlreadySaved || isJustAdded) && (
-                                  <span
-                                    className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-md leading-none ${
-                                      isDarkMode
-                                        ? 'bg-[#064e3b]/60 text-[#6ee7b7] border border-[#065f46]'
-                                        : 'bg-[#ecfdf5] text-[#15803d] border border-[#bbf7d0]'
-                                    }`}
-                                  >
-                                    Defterde
-                                  </span>
-                                )}
+                              <div
+                                className={`text-xs sm:text-sm font-bold font-['Outfit'] leading-snug break-words ${
+                                  isDarkMode ? 'text-[#fecaca]' : 'text-[#991b1b]'
+                                }`}
+                              >
+                                {word.word}
                               </div>
                               <div
                                 className={`text-[11px] sm:text-xs leading-snug line-clamp-2 ${
