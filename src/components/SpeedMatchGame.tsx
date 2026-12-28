@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import { WordEntry } from '../types';
 import { speakText } from '../utils/textToSpeech';
-import { getCefrBadgeClass } from '../utils/themeBadges';
+import { getPosTurkishLabel } from '../utils/themeBadges';
 import { registerBackHandler } from '../utils/backButtonGuard';
 import { FavoriteHeartButton } from './FavoriteHeartButton';
 import { ReportFlagButton, buildReportWordPayload } from './ReportWordModal';
@@ -55,6 +55,7 @@ export interface GameTile {
   id: string; // `en_${word.id}` or `tr_${word.id}` (guaranteed globally unique key)
   pairId: string; // strictly word.id
   text: string;
+  hint?: string; // Optional short POS/context disambiguation hint for concise or ambiguous TR meanings
   lang: 'en' | 'tr';
   wordObj: WordEntry;
 }
@@ -103,6 +104,153 @@ function weightedSampleWithoutReplacement<T extends { id: string }>(
   }
 
   return selected;
+}
+
+function splitMeaningSenses(rawMeaning: string): string[] {
+  return rawMeaning
+    .split(/[,;]+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
+function getPrimaryTurkishMeaning(word: WordEntry): string {
+  const rawMeaning = (word.trMeaning || word.meaning || '').trim();
+  const senses = splitMeaningSenses(rawMeaning);
+  return senses[0] || rawMeaning || word.word.trim();
+}
+
+function countMeaningWords(text: string): number {
+  const cleaned = text
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/[.,;!?/]+/g, ' ')
+    .trim();
+  if (!cleaned) return 0;
+  return cleaned.split(/\s+/).filter(Boolean).length;
+}
+
+function isShortTurkishMeaning(word: WordEntry): boolean {
+  const primary = getPrimaryTurkishMeaning(word);
+  const count = countMeaningWords(primary);
+  return count > 0 && count <= 2;
+}
+
+/**
+ * Prioritizes pairs with short (1–2 word) Turkish meanings without ever excluding longer-meaning words.
+ * Falls back to longer meanings whenever the short pool does not have enough candidates left.
+ */
+function selectWordsWithShortMeaningPriority(
+  pool: WordEntry[],
+  k: number,
+  weightsMap?: Record<string, number>
+): WordEntry[] {
+  if (pool.length <= k) return fisherYatesShuffle(pool);
+
+  const shortPool = pool.filter(isShortTurkishMeaning);
+  const longPool = pool.filter((w) => !isShortTurkishMeaning(w));
+
+  const pickFrom = (candidates: WordEntry[], count: number): WordEntry[] => {
+    if (count <= 0 || candidates.length === 0) return [];
+    const target = Math.min(count, candidates.length);
+    if (weightsMap) {
+      return weightedSampleWithoutReplacement(candidates, weightsMap, target);
+    }
+    return fisherYatesShuffle(candidates).slice(0, target);
+  };
+
+  const chosenShort = pickFrom(shortPool, k);
+  if (chosenShort.length >= k) {
+    return chosenShort;
+  }
+
+  const chosenLong = pickFrom(longPool, k - chosenShort.length);
+  return [...chosenShort, ...chosenLong];
+}
+
+function orderReplenishPoolWithShortPriority(
+  pool: WordEntry[],
+  weightsMap?: Record<string, number>
+): WordEntry[] {
+  const shortPool = pool.filter(isShortTurkishMeaning);
+  const longPool = pool.filter((w) => !isShortTurkishMeaning(w));
+
+  const orderedShort = weightsMap
+    ? weightedSampleWithoutReplacement(shortPool, weightsMap, shortPool.length)
+    : fisherYatesShuffle(shortPool);
+  const orderedLong = weightsMap
+    ? weightedSampleWithoutReplacement(longPool, weightsMap, longPool.length)
+    : fisherYatesShuffle(longPool);
+
+  return [...orderedShort, ...orderedLong];
+}
+
+/**
+ * Builds a concise, low-emphasis POS/context hint for single-word or multi-sense Turkish tiles
+ * (or returns the explicit optional `word.matchHint` when provided).
+ */
+function buildTurkishTileHint(word: WordEntry, primaryMeaning: string): string | undefined {
+  const customHint = typeof word.matchHint === 'string' ? word.matchHint.trim() : '';
+  if (customHint) return customHint;
+
+  const rawMeaning = (word.trMeaning || word.meaning || '').trim();
+  const senses = splitMeaningSenses(rawMeaning);
+  const primaryWordCount = countMeaningWords(primaryMeaning);
+  const isSingleWord = primaryWordCount === 1;
+  const isMultiSenseShort = senses.length >= 2 && primaryWordCount <= 2;
+
+  if (!isSingleWord && !isMultiSenseShort) {
+    return undefined;
+  }
+
+  const rawPos = (
+    word.posLabel ||
+    word.offlinePosLabel ||
+    (word.partOfSpeech ? getPosTurkishLabel(word.partOfSpeech) : '')
+  ).trim();
+  const cleanPos = rawPos ? rawPos.split(/[,;/]+/)[0].trim().toLocaleLowerCase('tr-TR') : '';
+
+  const secondSense = senses[1] || '';
+  const hasCompactSecondSense =
+    isSingleWord &&
+    secondSense.length > 0 &&
+    secondSense.length <= 22 &&
+    countMeaningWords(secondSense) <= 3 &&
+    secondSense.toLocaleLowerCase('tr-TR') !== primaryMeaning.toLocaleLowerCase('tr-TR');
+
+  if (cleanPos && hasCompactSecondSense) {
+    return `${cleanPos} · ${secondSense}`;
+  }
+  if (hasCompactSecondSense) {
+    return secondSense;
+  }
+  return cleanPos || undefined;
+}
+
+/**
+ * Slightly scales down font size for unusually long single words or phrases so tiles wrap cleanly
+ * at word boundaries without splitting words mid-word or clipping with ellipsis.
+ */
+function getAdaptiveTileFontClass(text: string, lang: 'en' | 'tr'): string {
+  const tokens = text.trim().split(/\s+/).filter(Boolean);
+  const longestWordLen = tokens.reduce((max, token) => Math.max(max, token.length), 0);
+  const totalLen = text.trim().length;
+
+  if (lang === 'en') {
+    if (longestWordLen >= 16 || totalLen >= 26) {
+      return 'text-[11px] sm:text-xs leading-snug';
+    }
+    if (longestWordLen >= 13 || totalLen >= 18) {
+      return 'text-xs sm:text-sm leading-snug';
+    }
+    return 'text-sm sm:text-[15px] leading-snug';
+  }
+
+  if (longestWordLen >= 16 || totalLen >= 34) {
+    return 'text-[11px] sm:text-xs leading-snug';
+  }
+  if (longestWordLen >= 13 || totalLen >= 22) {
+    return 'text-xs sm:text-[13px] leading-snug';
+  }
+  return 'text-[13px] sm:text-sm leading-snug';
 }
 
 export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
@@ -353,8 +501,8 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
    * Helper to create a paired GameTile from a WordEntry
    */
   const createTilesFromWord = (word: WordEntry): { en: GameTile; tr: GameTile } => {
-    const rawMeaning = (word.trMeaning || word.meaning || '').trim();
-    const primaryMeaning = rawMeaning.split(',')[0].split(';')[0].trim() || rawMeaning || word.word;
+    const primaryMeaning = getPrimaryTurkishMeaning(word);
+    const trHint = buildTurkishTileHint(word, primaryMeaning);
     return {
       en: {
         id: `en_${word.id}`,
@@ -367,6 +515,7 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
         id: `tr_${word.id}`,
         pairId: word.id,
         text: primaryMeaning,
+        hint: trHint,
         lang: 'tr',
         wordObj: word,
       },
@@ -376,6 +525,7 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
   /**
    * Initialize a fresh round:
    * Sets up pairs based on mode (Classic vs Time-Attack) and deck (including Kelime Defterim Smart Review),
+   * prioritizes short (1–2 word) Turkish meanings while falling back to longer meanings when needed,
    * populates replenishment queue, and resets timers.
    */
   const initRound = useCallback(
@@ -390,6 +540,35 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
 
       let chosenWords: WordEntry[] = [];
 
+      const pickSetWithPriority = (
+        pool: WordEntry[],
+        sampleCount: number,
+        weightsMap?: Record<string, number>
+      ): WordEntry[] => {
+        if (!excludeWordIds || excludeWordIds.size === 0) {
+          return selectWordsWithShortMeaningPriority(pool, sampleCount, weightsMap);
+        }
+
+        const unseenPool = pool.filter((w) => !excludeWordIds.has(w.id));
+        if (unseenPool.length >= sampleCount) {
+          return selectWordsWithShortMeaningPriority(unseenPool, sampleCount, weightsMap);
+        }
+
+        const unseenChosen = selectWordsWithShortMeaningPriority(
+          unseenPool,
+          unseenPool.length,
+          weightsMap
+        );
+        const unseenIdSet = new Set(unseenChosen.map((w) => w.id));
+        const remainderPool = pool.filter((w) => !unseenIdSet.has(w.id));
+        const filler = selectWordsWithShortMeaningPriority(
+          remainderPool,
+          sampleCount - unseenChosen.length,
+          weightsMap
+        );
+        return [...unseenChosen, ...filler];
+      };
+
       if (filter === 'favorites') {
         const pool = words.filter((w) => Boolean(w.isFavorite));
         const minRequired = getRequiredFavoritesCount(mode);
@@ -401,15 +580,14 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
 
         // Deal 5 pairs if exactly 5 words are saved, or 6 pairs per wave if 6 or more words are saved
         const sampleCount = pool.length === 5 ? 5 : Math.min(6, pool.length);
-        const preferredPool =
-          excludeWordIds && excludeWordIds.size > 0
-            ? pool.filter((w) => !excludeWordIds.has(w.id))
-            : pool;
-        const selectionPool = preferredPool.length >= sampleCount ? preferredPool : pool;
-        chosenWords = weightedSampleWithoutReplacement(selectionPool, notebookMistakes, sampleCount);
+        chosenWords = pickSetWithPriority(pool, sampleCount, notebookMistakes);
 
-        // Remaining words in favorites become the replenishment reserve for Time Attack
-        availableReplenishPoolRef.current = pool.filter((w) => !chosenWords.some((cw) => cw.id === w.id));
+        // Remaining words in favorites become the replenishment reserve for Time Attack (short-meaning first, never excluding longer)
+        const chosenSet = new Set(chosenWords.map((cw) => cw.id));
+        availableReplenishPoolRef.current = orderReplenishPoolWithShortPriority(
+          pool.filter((w) => !chosenSet.has(w.id)),
+          notebookMistakes
+        );
       } else {
         const pool = getFilteredPool(filter);
         if (pool.length === 0) {
@@ -419,19 +597,11 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
         }
 
         const sampleCount = Math.min(6, pool.length);
-        const preferredPool =
-          excludeWordIds && excludeWordIds.size > 0
-            ? pool.filter((w) => !excludeWordIds.has(w.id))
-            : pool;
-        const selectionPool = preferredPool.length >= sampleCount ? preferredPool : pool;
+        chosenWords = pickSetWithPriority(pool, sampleCount);
 
-        // Shuffle available words with Fisher-Yates
-        const shuffledPool = fisherYatesShuffle(selectionPool);
-        chosenWords = shuffledPool.slice(0, sampleCount);
-
-        // Remaining words in pool become the replenishment reserve for Time Attack
+        // Remaining words in pool become the replenishment reserve for Time Attack (short-meaning first, never excluding longer)
         const chosenSet = new Set(chosenWords.map((cw) => cw.id));
-        availableReplenishPoolRef.current = fisherYatesShuffle(
+        availableReplenishPoolRef.current = orderReplenishPoolWithShortPriority(
           pool.filter((w) => !chosenSet.has(w.id))
         );
       }
@@ -600,17 +770,21 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
       if (favPool.length < getRequiredFavoritesCount(gameMode)) return;
       waveTarget = favPool.length === 5 ? 5 : 6;
       if (availableReplenishPoolRef.current.length < waveTarget) {
-        availableReplenishPoolRef.current = weightedSampleWithoutReplacement(
-          favPool,
-          notebookMistakes,
-          Math.min(12, favPool.length)
+        const existingIds = new Set(availableReplenishPoolRef.current.map((w) => w.id));
+        const resupply = orderReplenishPoolWithShortPriority(
+          favPool.filter((w) => !existingIds.has(w.id)),
+          notebookMistakes
         );
+        availableReplenishPoolRef.current = [...availableReplenishPoolRef.current, ...resupply];
       }
     } else {
-      // If available replenish pool has fewer than 6 words, resupply from activePool
+      // If available replenish pool has fewer than 6 words, resupply with short-meaning priority while keeping all words
       if (availableReplenishPoolRef.current.length < 6) {
-        const freshPool = fisherYatesShuffle(activePool);
-        availableReplenishPoolRef.current = freshPool;
+        const existingIds = new Set(availableReplenishPoolRef.current.map((w) => w.id));
+        const resupply = orderReplenishPoolWithShortPriority(
+          activePool.filter((w) => !existingIds.has(w.id))
+        );
+        availableReplenishPoolRef.current = [...availableReplenishPoolRef.current, ...resupply];
       }
     }
 
@@ -825,25 +999,8 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
     }, 3000);
   };
 
-  // End-screen primary action when mistakes >= 1: save mistaken words to Defterim & start new 6-word set
-  const handleAddMistakesAndNextSet = () => {
-    const mistakenIds = roundMistakenWords.map((w) => w.id);
-    if (onAddWordsToFavorites && mistakenIds.length > 0) {
-      onAddWordsToFavorites(mistakenIds);
-    }
-    triggerNotebookToast('Defterine eklendi');
-    const currentSetIds = new Set(enTiles.map((t) => t.pairId));
-    handleStartGame(deckFilter, gameMode, currentSetIds);
-  };
-
-  // End-screen secondary action (or 0-mistake next set): start fresh 6-word set without adding to Defterim
-  const handleStartFreshNextSet = () => {
-    const currentSetIds = new Set(enTiles.map((t) => t.pairId));
-    handleStartGame(deckFilter, gameMode, currentSetIds);
-  };
-
   // Partition end-of-set words into mistaken words (top card) and error-free correct words (second card)
-  const { mistakenSetWords, correctSetWords } = useMemo(() => {
+  const { mistakenSetWords, correctSetWords, roundMistakenIdSet } = useMemo(() => {
     const mistakenIdSet = new Set(roundMistakenWords.map((w) => w.id));
     const mistakenList: WordEntry[] = [];
     const correctList: WordEntry[] = [];
@@ -867,8 +1024,37 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
     return {
       mistakenSetWords: mistakenList,
       correctSetWords: correctList,
+      roundMistakenIdSet: mistakenIdSet,
     };
   }, [enTiles, roundMistakenWords]);
+
+  // Only mistaken words NOT already in the user's active notebook qualify to be added
+  const unsavedMistakenWords = useMemo(() => {
+    return mistakenSetWords.filter((word) => {
+      if (isWordAlreadyInNotebook(word)) return false;
+      if (!onToggleFavorite && newlyAddedWordIds.has(word.id)) return false;
+      return true;
+    });
+  }, [mistakenSetWords, isWordAlreadyInNotebook, onToggleFavorite, newlyAddedWordIds]);
+
+  // End-screen primary action when there are unsaved mistaken words: save ONLY unsaved mistaken words & start new set
+  const handleAddMistakesAndNextSet = () => {
+    if (unsavedMistakenWords.length > 0) {
+      const unsavedIds = unsavedMistakenWords.map((w) => w.id);
+      if (onAddWordsToFavorites) {
+        onAddWordsToFavorites(unsavedIds, unsavedMistakenWords);
+      }
+      triggerNotebookToast('Defterine eklendi');
+    }
+    const currentSetIds = new Set(enTiles.map((t) => t.pairId));
+    handleStartGame(deckFilter, gameMode, currentSetIds);
+  };
+
+  // End-screen secondary action (or when 0 unsaved mistakes remain): start fresh 6-word set without adding to Defterim
+  const handleStartFreshNextSet = () => {
+    const currentSetIds = new Set(enTiles.map((t) => t.pairId));
+    handleStartGame(deckFilter, gameMode, currentSetIds);
+  };
 
   // Dynamic feedback tier strictly driven by mistake count
   const roundFeedback = (() => {
@@ -1414,12 +1600,12 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
 
           {/* Cards Matching Arena (2 Columns: 6 En & 6 Tr) */}
           <div
-            className={`grid grid-cols-2 gap-3 sm:gap-4 pt-1 transition-all duration-300 ${
+            className={`grid grid-cols-2 gap-2.5 sm:gap-4 pt-1 transition-all duration-300 ${
               isWaveTransitioning ? 'opacity-0 scale-[0.98]' : 'opacity-100 scale-100'
             }`}
           >
             {/* English Words Column */}
-            <div className="space-y-2.5">
+            <div className="space-y-3 min-w-0">
               <div className="flex items-center justify-between px-1">
                 <span className="text-xs font-bold text-[#64748b] uppercase tracking-wider block">
                   İngilizce Kelime
@@ -1434,7 +1620,10 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
                 const isJustMatched = justMatchedPairId === tile.pairId;
                 const isSelected = firstSelected?.id === tile.id || secondSelected?.id === tile.id;
                 const isMismatch = mismatchTileIds?.firstId === tile.id || mismatchTileIds?.secondId === tile.id;
-                const isWeak = (notebookMistakes[tile.wordObj.id] || 0) > 0;
+                const isWeak =
+                  (notebookMistakes[tile.wordObj.id] || 0) > 0 ||
+                  roundMistakenIdSet.has(tile.wordObj.id);
+                const fontSizeClass = getAdaptiveTileFontClass(tile.text, 'en');
 
                 let stateClasses =
                   'bg-[#ffffff] dark:bg-[#1e293b] border-[#e2e8f0] dark:border-[#334155] text-[#0f172a] dark:text-[#f8fafc] hover:border-[#10b981] dark:hover:border-[#34d399] active:scale-98 shadow-2xs';
@@ -1459,38 +1648,33 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
                     type="button"
                     disabled={isMatched}
                     onClick={() => handleTileClick(tile)}
-                    className={`w-full min-h-[62px] p-3 sm:p-3.5 rounded-2xl text-left border-2 font-semibold text-sm sm:text-base select-none flex items-center justify-between cursor-pointer ${stateClasses}`}
+                    className={`relative w-full min-w-0 h-auto min-h-[58px] px-3 py-2.5 sm:px-3.5 sm:py-3 rounded-2xl text-left border-2 font-semibold select-none flex items-center gap-2 cursor-pointer ${stateClasses}`}
                   >
-                    <div className="flex items-center gap-2 truncate mr-1.5">
-                      {isMatched && <CheckCircle2 width={16} height={16} fill="none" stroke="#16a34a" className="w-4 h-4 shrink-0" />}
-                      <span className="font-['Outfit'] tracking-tight truncate">{tile.text}</span>
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {isWeak && !isMatched && (
-                        <span
-                          className="text-[9px] px-1.5 py-0.5 rounded-md bg-[#fffbeb] dark:bg-[#451a03] text-[#b45309] dark:text-[#fcd34d] border border-[#fde68a] dark:border-[#92400e] flex items-center gap-0.5 font-bold shrink-0"
-                          title="Hata yapılan kelime - tekrar odaklı"
-                        >
-                          <Flame width={10} height={10} fill="#f59e0b" stroke="#f59e0b" className="w-2.5 h-2.5" />
-                          <span className="hidden sm:inline">Tekrar</span>
-                          <span className="sm:hidden">!</span>
-                        </span>
-                      )}
+                    {isWeak && !isMatched && (
                       <span
-                        className={`text-[10px] px-1.5 py-0.5 rounded-md shrink-0 font-mono ${
-                          isMatched ? 'opacity-40 grayscale' : getCefrBadgeClass(tile.wordObj.cefrLevel)
-                        }`}
+                        className="absolute -top-2.5 right-2 z-10 pointer-events-none shrink-0 px-1.5 py-0.5 rounded-full bg-[#fffbeb] dark:bg-[#451a03] text-[#b45309] dark:text-[#fcd34d] border border-[#fde68a] dark:border-[#92400e] shadow-2xs flex items-center gap-0.5 text-[10px] font-bold leading-none"
+                        title="Hata yapılan kelime - tekrar odaklı"
+                        aria-label="Hata yapılan kelime"
                       >
-                        {tile.wordObj.cefrLevel}
+                        <span aria-hidden="true">🔥</span>
+                        <span className="hidden sm:inline text-[9px]">Tekrar</span>
                       </span>
-                    </div>
+                    )}
+                    {isMatched && (
+                      <CheckCircle2 width={16} height={16} fill="none" stroke="#16a34a" className="w-4 h-4 shrink-0" />
+                    )}
+                    <span
+                      className={`font-['Outfit'] tracking-tight whitespace-normal break-normal min-w-0 flex-1 ${fontSizeClass}`}
+                    >
+                      {tile.text}
+                    </span>
                   </button>
                 );
               })}
             </div>
 
             {/* Turkish Meanings Column */}
-            <div className="space-y-2.5">
+            <div className="space-y-3 min-w-0">
               <div className="flex items-center justify-between px-1">
                 <span className="text-xs font-bold text-[#64748b] uppercase tracking-wider block">
                   Türkçe Anlam
@@ -1505,6 +1689,7 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
                 const isJustMatched = justMatchedPairId === tile.pairId;
                 const isSelected = firstSelected?.id === tile.id || secondSelected?.id === tile.id;
                 const isMismatch = mismatchTileIds?.firstId === tile.id || mismatchTileIds?.secondId === tile.id;
+                const fontSizeClass = getAdaptiveTileFontClass(tile.text, 'tr');
 
                 let stateClasses =
                   'bg-[#ffffff] dark:bg-[#1e293b] border-[#e2e8f0] dark:border-[#334155] text-[#0f172a] dark:text-[#f8fafc] hover:border-[#10b981] dark:hover:border-[#34d399] active:scale-98 shadow-2xs';
@@ -1529,11 +1714,20 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
                     type="button"
                     disabled={isMatched}
                     onClick={() => handleTileClick(tile)}
-                    className={`w-full min-h-[62px] p-3 sm:p-3.5 rounded-2xl text-left border-2 font-medium text-xs sm:text-sm select-none flex items-center justify-between cursor-pointer ${stateClasses}`}
+                    className={`relative w-full min-w-0 h-auto min-h-[58px] px-3 py-2.5 sm:px-3.5 sm:py-3 rounded-2xl text-left border-2 font-medium select-none flex items-center gap-2 cursor-pointer ${stateClasses}`}
                   >
-                    <div className="flex items-center gap-2 truncate">
-                      {isMatched && <CheckCircle2 width={16} height={16} fill="none" stroke="#16a34a" className="w-4 h-4 shrink-0" />}
-                      <span className="line-clamp-2 leading-snug">{tile.text}</span>
+                    {isMatched && (
+                      <CheckCircle2 width={16} height={16} fill="none" stroke="#16a34a" className="w-4 h-4 shrink-0" />
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <span className={`block whitespace-normal break-normal ${fontSizeClass}`}>
+                        {tile.text}
+                      </span>
+                      {tile.hint && (
+                        <span className="block text-[10px] sm:text-[11px] font-normal leading-tight mt-0.5 text-[#64748b] dark:text-[#94a3b8] opacity-85 whitespace-normal break-normal">
+                          {tile.hint}
+                        </span>
+                      )}
                     </div>
                   </button>
                 );
@@ -1753,12 +1947,25 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
                             className="flex items-center justify-between gap-2.5 px-3 py-2.5"
                           >
                             <div className="min-w-0 flex-1">
-                              <div
-                                className={`text-xs sm:text-sm font-bold font-['Outfit'] leading-snug break-words ${
-                                  isDarkMode ? 'text-[#fecaca]' : 'text-[#991b1b]'
-                                }`}
-                              >
-                                {word.word}
+                              <div className="flex items-center flex-wrap gap-1.5">
+                                <span
+                                  className={`text-xs sm:text-sm font-bold font-['Outfit'] leading-snug break-words ${
+                                    isDarkMode ? 'text-[#fecaca]' : 'text-[#991b1b]'
+                                  }`}
+                                >
+                                  {word.word}
+                                </span>
+                                {(isAlreadySaved || isJustAdded) && (
+                                  <span
+                                    className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-md leading-none ${
+                                      isDarkMode
+                                        ? 'bg-[#064e3b]/60 text-[#6ee7b7] border border-[#065f46]'
+                                        : 'bg-[#ecfdf5] text-[#15803d] border border-[#bbf7d0]'
+                                    }`}
+                                  >
+                                    Defterde
+                                  </span>
+                                )}
                               </div>
                               <div
                                 className={`text-[11px] sm:text-xs leading-snug line-clamp-2 ${
@@ -1891,9 +2098,9 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
                 Nasıl ilerlemek istersin?
               </p>
 
-              {mistakesCount > 0 ? (
+              {mistakesCount > 0 && unsavedMistakenWords.length > 0 ? (
                 <div className="flex flex-col gap-2.5">
-                  {/* Primary Action: Add Mistaken Words to Defterim & Start New Set */}
+                  {/* Primary Action: Add ONLY unsaved mistaken words to Defterim & Start New Set */}
                   <button
                     type="button"
                     onClick={handleAddMistakesAndNextSet}
@@ -1901,7 +2108,11 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
                     className="legacy-btn-green w-full min-h-[44px] py-3.5 px-4 bg-[#16a34a] hover:bg-[#15803d] active:scale-95 text-[#ffffff] font-bold text-xs sm:text-sm rounded-2xl shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <Heart width={16} height={16} fill="#ffffff" stroke="#ffffff" className="w-4 h-4 shrink-0" />
-                    <span>Hatalı Kelimeleri Defterime Ekle ve Yeni Sete Geç</span>
+                    <span>
+                      {unsavedMistakenWords.length < mistakenSetWords.length
+                        ? `Defterde Olmayan Hatalı Kelimeleri Ekle (${unsavedMistakenWords.length}) ve Yeni Sete Geç`
+                        : 'Hatalı Kelimeleri Defterime Ekle ve Yeni Sete Geç'}
+                    </span>
                   </button>
 
                   {/* Secondary Continuation Action: Continue with Different Words without Adding */}
@@ -1926,7 +2137,7 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
                 </div>
               ) : (
                 <div className="flex flex-col gap-2.5">
-                  {/* Primary Action (0 mistakes): Continue with New Set */}
+                  {/* Primary Action (0 mistakes OR all mistaken words already in active notebook): Continue with New Set */}
                   <button
                     type="button"
                     onClick={handleStartFreshNextSet}
@@ -1934,7 +2145,7 @@ export const SpeedMatchGame: React.FC<SpeedMatchGameProps> = ({
                     className="legacy-btn-green w-full min-h-[44px] py-3.5 px-4 bg-[#16a34a] hover:bg-[#15803d] active:scale-95 text-[#ffffff] font-bold text-xs sm:text-sm rounded-2xl shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <ArrowRight width={16} height={16} fill="none" stroke="#ffffff" className="w-4 h-4 shrink-0" />
-                    <span>Yeni Set ile Devam Et</span>
+                    <span>{mistakesCount > 0 ? 'Yeni Sete Geç' : 'Yeni Set ile Devam Et'}</span>
                   </button>
 
                   {/* Calm Outline Return to Home */}

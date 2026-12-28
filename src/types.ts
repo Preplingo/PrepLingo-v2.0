@@ -54,6 +54,7 @@ export interface WordEntry {
   isPatched?: boolean; // True when added or updated via live Google Sheets word patches
   enDefinition?: string; // English academic definition (e.g. from Free Dictionary API)
   trDefinition?: string; // Turkish-translated explanation for online dictionary words
+  matchHint?: string; // Optional short POS/context hint shown beneath concise/ambiguous match tiles (e.g. "sıfat · çok önemli")
   status?: WordStatus; // 'ogrenildi' (Mastered) or 'calisiliyor' (Learning)
 }
 
