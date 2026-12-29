@@ -6,8 +6,8 @@
     "target": {
       "namespace": "android_app",
       "package_name": "com.preplingo2.app",
-      "sha256_cert_fingerprints": ["56:E8:FB:E1:07:25:2E:B0:E3:D2:C3:5C:0F:7D:95:97:57:A7:22:81:31:1C:C8:33:49:18:5E:61:FD:0B:4A:97"]
-        "REPLACE_WITH_GOOGLE_PLAY_APP_SIGNING_SHA256_FINGERPRINT"
+      "sha256_cert_fingerprints": [
+        "56:E8:FB:E1:07:25:2E:B0:E3:D2:C3:5C:0F:7D:95:97:57:A7:22:81:31:1C:C8:33:49:18:5E:61:FD:0B:4A:97"
       ]
     }
   }
